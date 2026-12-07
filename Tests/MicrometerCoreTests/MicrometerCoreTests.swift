@@ -1,0 +1,175 @@
+import MicrometerCore
+import Testing
+
+@Suite("Micrometer Core Metrology Tests")
+struct MicrometerCoreTests {
+    @Test("Metric Standard outside breakdown edge cases (4.99 vs 5.00 vs 25.00)")
+    func metricStandardBreakdown() {
+        let spec = MicrometerSpec(kind: .outside, system: .metric, scaleType: .standard)
+
+        let bZero = ReadingBreakdown(spec: spec, rawUnits: 0)
+        #expect(bZero.sleeveMajorCount == 0)
+        #expect(bZero.sleeveMinorCount == 0)
+        #expect(bZero.thimbleDivision == 0)
+        #expect(bZero.formattedTotal == "0.00 mm")
+
+        let b499 = ReadingBreakdown(spec: spec, rawUnits: 4_990)
+        #expect(b499.sleeveMajorCount == 4)
+        #expect(b499.sleeveMinorCount == 1)
+        #expect(b499.thimbleDivision == 49)
+        #expect(b499.vernierDivision == 0)
+        #expect(b499.formattedTotal == "4.99 mm")
+
+        let b500 = ReadingBreakdown(spec: spec, rawUnits: 5_000)
+        #expect(b500.sleeveMajorCount == 5)
+        #expect(b500.sleeveMinorCount == 0)
+        #expect(b500.thimbleDivision == 0)
+        #expect(b500.formattedTotal == "5.00 mm")
+
+        let bMax = ReadingBreakdown(spec: spec, rawUnits: 25_000)
+        #expect(bMax.sleeveMajorCount == 25)
+        #expect(bMax.sleeveMinorCount == 0)
+        #expect(bMax.thimbleDivision == 0)
+        #expect(bMax.formattedTotal == "25.00 mm")
+    }
+
+    @Test("Metric Vernier breakdown and exact collinearity across wraparound")
+    func metricVernierAlignment() {
+        let spec = MicrometerSpec(kind: .outside, system: .metric, scaleType: .vernier)
+
+        let b = ReadingBreakdown(spec: spec, rawUnits: 12_847)
+        #expect(b.sleeveMajorCount == 12)
+        #expect(b.sleeveMinorCount == 1)
+        #expect(b.thimbleDivision == 34)
+        #expect(b.vernierDivision == 7)
+        #expect(b.coincidingThimbleMark == 41)
+        #expect(b.formattedTotal == "12.847 mm")
+
+        for base in [0, 23, 46, 49] {
+            for d in 0...9 {
+                let raw = 5_000 + base * 10 + d
+                let br = ReadingBreakdown(spec: spec, rawUnits: raw)
+                let vOffset = ReadingBreakdown.vernierLineOffset(line: br.vernierDivision)
+                let tOffset = br.thimbleMarkOffset(mark: br.coincidingThimbleMark)
+                #expect(abs(vOffset - tOffset) < 1e-9, "Vernier \(d) at thimble \(base) did not align: v=\(vOffset), t=\(tOffset)")
+            }
+        }
+    }
+
+    @Test("Imperial Standard breakdown edge cases (0.374 vs 0.375 vs 1.000)")
+    func imperialStandardBreakdown() {
+        let spec = MicrometerSpec(kind: .outside, system: .imperial, scaleType: .standard)
+
+        let b374 = ReadingBreakdown(spec: spec, rawUnits: 3_740)
+        #expect(b374.sleeveMajorCount == 3)
+        #expect(b374.sleeveMinorCount == 2)
+        #expect(b374.thimbleDivision == 24)
+        #expect(b374.formattedTotal == "0.374\"")
+
+        let b375 = ReadingBreakdown(spec: spec, rawUnits: 3_750)
+        #expect(b375.sleeveMajorCount == 3)
+        #expect(b375.sleeveMinorCount == 3)
+        #expect(b375.thimbleDivision == 0)
+        #expect(b375.formattedTotal == "0.375\"")
+
+        let bMax = ReadingBreakdown(spec: spec, rawUnits: 10_000)
+        #expect(bMax.sleeveMajorCount == 10)
+        #expect(bMax.sleeveMinorCount == 0)
+        #expect(bMax.thimbleDivision == 0)
+        #expect(bMax.formattedTotal == "1.000\"")
+    }
+
+    @Test("Imperial Vernier breakdown and exact collinearity across wraparound")
+    func imperialVernierAlignment() {
+        let spec = MicrometerSpec(kind: .outside, system: .imperial, scaleType: .vernier)
+
+        let b = ReadingBreakdown(spec: spec, rawUnits: 3_749)
+        #expect(b.sleeveMajorCount == 3)
+        #expect(b.sleeveMinorCount == 2)
+        #expect(b.thimbleDivision == 24)
+        #expect(b.vernierDivision == 9)
+        #expect(b.coincidingThimbleMark == (24 + 9) % 25)
+        #expect(b.formattedTotal == "0.3749\"")
+
+        for base in [0, 12, 21, 24] {
+            for d in 0...9 {
+                let raw = 2_000 + base * 10 + d
+                let br = ReadingBreakdown(spec: spec, rawUnits: raw)
+                let vOffset = ReadingBreakdown.vernierLineOffset(line: br.vernierDivision)
+                let tOffset = br.thimbleMarkOffset(mark: br.coincidingThimbleMark)
+                #expect(abs(vOffset - tOffset) < 1e-9, "Imperial Vernier \(d) at thimble \(base) mismatch: v=\(vOffset), t=\(tOffset)")
+            }
+        }
+    }
+
+    @Test("Inside Metric & Imperial micrometers with extension rods")
+    func insideMicrometerExtensionRods() {
+        // Metric Inside Vernier with +50 mm rod (75–100 mm)
+        let metricInside = MicrometerSpec(
+            kind: .inside,
+            system: .metric,
+            scaleType: .vernier,
+            extensionRod: ExtensionRod(index: 2)
+        )
+        #expect(metricInside.rangeBadge == "75–100 mm")
+        #expect(metricInside.baseOffsetRawUnits == 75_000)
+
+        let mb = ReadingBreakdown(spec: metricInside, rawUnits: 13_427)
+        #expect(mb.totalRawUnits == 88_427)
+        #expect(mb.sleeveMajorCount == 13)
+        #expect(mb.sleeveMinorCount == 0)
+        #expect(mb.thimbleDivision == 42)
+        #expect(mb.vernierDivision == 7)
+        #expect(mb.formattedTotal == "88.427 mm")
+        #expect(mb.components.first?.accent == .baseOffset)
+
+        // Imperial Inside Vernier with +2" rod (3–4")
+        let imperialInside = MicrometerSpec(
+            kind: .inside,
+            system: .imperial,
+            scaleType: .vernier,
+            extensionRod: ExtensionRod(index: 2)
+        )
+        #expect(imperialInside.rangeBadge == "3–4\"")
+        #expect(imperialInside.baseOffsetRawUnits == 30_000)
+
+        let ib = ReadingBreakdown(spec: imperialInside, rawUnits: 6_245)
+        #expect(ib.totalRawUnits == 36_245)
+        #expect(ib.formattedTotal == "3.6245\"")
+
+        // Automatic extension rod selection for bore diameters
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 38.0, system: .metric).index == 0)
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 63.5, system: .metric).index == 1)
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 136.842, system: .metric).index == 4)
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 63.5, system: .imperial).index == 1) // 2.5" -> 2–3"
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 114.3, system: .imperial).index == 3) // 4.5" -> 4–5"
+    }
+
+    @Test("Quiz evaluation grades outside and inside readings accurately")
+    func quizEvaluation() {
+        let metricVernier = MicrometerSpec(kind: .outside, system: .metric, scaleType: .vernier)
+        let exact = QuizEvaluation.evaluate(userInput: "14.376 mm", expectedRawUnits: 14_376, spec: metricVernier)
+        #expect(exact.isCorrect)
+
+        let off = QuizEvaluation.evaluate(userInput: "14.375", expectedRawUnits: 14_376, spec: metricVernier)
+        #expect(!off.isCorrect)
+        #expect(off.errorRawUnits == -1)
+
+        // Inside Metric Vernier with +25 mm rod (50–75 mm): head = 12.347 -> total = 62.347 mm
+        let insideMetric = MicrometerSpec(kind: .inside, system: .metric, scaleType: .vernier, extensionRod: ExtensionRod(index: 1))
+        let insideExact = QuizEvaluation.evaluate(userInput: "62.347 mm", expectedRawUnits: 12_347, spec: insideMetric)
+        #expect(insideExact.isCorrect)
+
+        let forgotRod = QuizEvaluation.evaluate(userInput: "12.347", expectedRawUnits: 12_347, spec: insideMetric)
+        #expect(!forgotRod.isCorrect)
+        #expect(forgotRod.errorRawUnits == -50_000)
+
+        let imperialVernier = MicrometerSpec(kind: .outside, system: .imperial, scaleType: .vernier)
+        let impExact = QuizEvaluation.evaluate(userInput: "0.4867\"", expectedRawUnits: 4_867, spec: imperialVernier)
+        #expect(impExact.isCorrect)
+
+        let invalid = QuizEvaluation.evaluate(userInput: "abc", expectedRawUnits: 4_867, spec: imperialVernier)
+        #expect(!invalid.isCorrect)
+        #expect(invalid.userRawUnits == nil)
+    }
+}

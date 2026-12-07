@@ -1,0 +1,288 @@
+import MicrometerCore
+import SwiftUI
+
+struct ContentView: View {
+    @Bindable var viewModel: MicrometerViewModel
+
+    var body: some View {
+        HSplitView {
+            mainWorkspace
+                .frame(minWidth: 680, maxWidth: .infinity, maxHeight: .infinity)
+
+            InspectorSidebarView(viewModel: viewModel)
+                .frame(minWidth: 315, idealWidth: 345, maxWidth: 390, maxHeight: .infinity)
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Picker("Type", selection: $viewModel.kind) {
+                    ForEach(MicrometerType.allCases) { kind in
+                        Text(kind.displayName).tag(kind)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 155)
+                .help("Switch between Outside and Inside Micrometer (⌘O / ⌘I)")
+
+                Picker("System", selection: $viewModel.system) {
+                    ForEach(MeasurementSystem.allCases) { sys in
+                        Text(sys.shortName).tag(sys)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 155)
+                .help("Switch between Metric (mm) and Imperial (in)")
+
+                Picker("Scale", selection: $viewModel.scaleType) {
+                    ForEach(ScaleType.allCases) { scale in
+                        Text(scale.displayName).tag(scale)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 155)
+                .help("Switch between Standard and Vernier high-resolution scale")
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    viewModel.toggleLock()
+                } label: {
+                    Label(viewModel.isLocked ? "Unlock" : "Lock", systemImage: viewModel.isLocked ? "lock.fill" : "lock.open")
+                }
+                .tint(viewModel.isLocked ? .red : nil)
+                .help("Toggle spindle lock nut (⌘L)")
+
+                Button {
+                    viewModel.showLoupe.toggle()
+                } label: {
+                    Label("Loupe", systemImage: viewModel.showLoupe ? "magnifyingglass.circle.fill" : "magnifyingglass.circle")
+                }
+                .help("Show or hide 3.5× optical reading loupe")
+
+                Button {
+                    viewModel.hideReadout.toggle()
+                } label: {
+                    Label(viewModel.hideReadout ? "Show Readout" : "Hide Readout", systemImage: viewModel.hideReadout ? "eye.slash.fill" : "eye")
+                }
+                .help("Hide or reveal digital readout for self-practice (⌘E)")
+
+                Button {
+                    viewModel.togglePracticeMode()
+                } label: {
+                    Label("Practice", systemImage: viewModel.isPracticeActive ? "graduationcap.fill" : "graduationcap")
+                }
+                .tint(viewModel.isPracticeActive ? .blue : nil)
+                .help("Toggle interactive reading & dialing quiz")
+
+                Button {
+                    viewModel.soundEnabled.toggle()
+                } label: {
+                    Label("Sound", systemImage: viewModel.soundEnabled ? "speaker.wave.2.fill" : "speaker.slash")
+                }
+                .help("Toggle mechanical ratchet & tick sound feedback")
+            }
+        }
+        .navigationTitle(viewModel.spec.instrumentTitle)
+    }
+
+    // MARK: - Main Workspace (Micrometer + Optical Loupe + Controls)
+
+    private var mainWorkspace: some View {
+        VStack(spacing: 12) {
+            instrumentCard
+
+            if viewModel.showLoupe {
+                OpticalLoupeView(viewModel: viewModel)
+                    .frame(height: 215)
+            }
+
+            controlsBar
+        }
+        .padding(14)
+        .background(Color(nsColor: .underPageBackgroundColor))
+    }
+
+    private var instrumentCard: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text(viewModel.spec.instrumentTitle)
+                    .font(.system(size: 13, weight: .semibold))
+
+                if viewModel.isLocked {
+                    Label("LOCKED", systemImage: "lock.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.red.opacity(0.88), in: Capsule())
+                } else if viewModel.isClampedOnWorkpiece {
+                    Label(
+                        viewModel.kind == .outside ? "RATCHET CONTACT" : "BORE WALL CONTACT",
+                        systemImage: "dot.radiowaves.left.and.right"
+                    )
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.orange.opacity(0.90), in: Capsule())
+                }
+
+                Spacer()
+
+                if viewModel.kind == .inside {
+                    Picker("Extension Rod", selection: $viewModel.extensionRod) {
+                        ForEach(ExtensionRod.allOptions) { rod in
+                            Text(rod.rodName(for: viewModel.system)).tag(rod)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 195)
+                    .help("Select interchangeable extension rod")
+                } else {
+                    Text("Drag or scroll thimble • Hold ⇧ for micro-step • Click lock nut")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.8))
+
+            Divider()
+
+            MicrometerCanvasView(viewModel: viewModel)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    LinearGradient(
+                        colors: [
+                            Color(nsColor: .textBackgroundColor).opacity(0.55),
+                            Color(nsColor: .controlBackgroundColor).opacity(0.35)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(.primary.opacity(0.14), lineWidth: 1)
+        )
+    }
+
+    private var controlsBar: some View {
+        let spec = viewModel.spec
+        let revLabel = spec.system == .metric ? "0.5 mm" : "0.025\""
+        let divLabel = spec.system == .metric ? "0.01 mm" : "0.001\""
+        let vernierLabel = spec.system == .metric ? "0.001 mm" : "0.0001\""
+        let minSliderLabel = spec.formatTotal(totalRawUnits: spec.minTotalRawUnits)
+        let maxSliderLabel = spec.formatTotal(totalRawUnits: spec.maxTotalRawUnits)
+
+        return VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Text(minSliderLabel)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+
+                Slider(
+                    value: Binding(
+                        get: { Double(viewModel.rawUnits) },
+                        set: { viewModel.setRawUnits(Int($0.rounded()), respectLock: true, playSound: false) }
+                    ),
+                    in: 0...Double(spec.maxRawUnits)
+                )
+                .disabled(viewModel.isLocked)
+
+                Text(maxSliderLabel)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 10) {
+                stepGroup(title: "1 Rev (\(revLabel))") {
+                    viewModel.stepByRevolutions(-1)
+                } onPlus: {
+                    viewModel.stepByRevolutions(1)
+                }
+
+                stepGroup(title: "Thimble (\(divLabel))") {
+                    viewModel.stepByThimbleDivisions(-1)
+                } onPlus: {
+                    viewModel.stepByThimbleDivisions(1)
+                }
+
+                if spec.scaleType == .vernier {
+                    stepGroup(title: "Vernier (\(vernierLabel))", accent: .orange) {
+                        viewModel.stepByFinestUnit(-1)
+                    } onPlus: {
+                        viewModel.stepByFinestUnit(1)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if !(viewModel.isPracticeActive && viewModel.practiceKind == .readScale) {
+                    HStack(spacing: 4) {
+                        TextField("Jump to…", text: $viewModel.directInputText)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(width: 84)
+                            .onSubmit {
+                                viewModel.applyDirectInput()
+                            }
+                        Button("Set") {
+                            viewModel.applyDirectInput()
+                        }
+                        .controlSize(.small)
+                        .disabled(viewModel.directInputText.trimmingCharacters(in: .whitespaces).isEmpty || viewModel.isLocked)
+                    }
+                }
+
+                Button(viewModel.kind == .outside ? "Zero" : "Min") {
+                    viewModel.zeroMicrometer()
+                }
+                .controlSize(.small)
+                .disabled(viewModel.isLocked)
+                .help(viewModel.kind == .outside ? "Reset spindle to zero (⌘0)" : "Retract micrometer head to minimum (⌘0)")
+            }
+        }
+        .padding(12)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(.primary.opacity(0.12), lineWidth: 1)
+        )
+    }
+
+    private func stepGroup(
+        title: String,
+        accent: Color = .primary,
+        onMinus: @escaping () -> Void,
+        onPlus: @escaping () -> Void
+    ) -> some View {
+        VStack(spacing: 3) {
+            Text(title)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(accent == .primary ? .secondary : accent)
+            HStack(spacing: 2) {
+                Button(action: onMinus) {
+                    Image(systemName: "minus")
+                        .frame(width: 24, height: 18)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(viewModel.isLocked)
+
+                Button(action: onPlus) {
+                    Image(systemName: "plus")
+                        .frame(width: 24, height: 18)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(viewModel.isLocked)
+            }
+        }
+    }
+}
