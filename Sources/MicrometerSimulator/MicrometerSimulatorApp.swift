@@ -29,6 +29,11 @@ struct MicrometerSimulatorApp: App {
                 }
                 .keyboardShortcut("i", modifiers: .command)
 
+                Button("Depth Micrometer") {
+                    viewModel.kind = .depth
+                }
+                .keyboardShortcut("d", modifiers: .command)
+
                 Divider()
 
                 Button("Metric Standard (0.01 mm)") {

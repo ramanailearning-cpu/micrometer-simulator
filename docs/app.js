@@ -138,7 +138,7 @@
         else renderAll();
         return;
       }
-      if (state.kind === 'inside' && snapped >= stop) {
+      if ((state.kind === 'inside' || state.kind === 'depth') && snapped >= stop) {
         const changed = state.rawUnits !== stop;
         state.rawUnits = stop;
         if (newVal > stop || changed) pulseRatchetContact();
@@ -169,6 +169,8 @@
   function setKind(newKind) {
     if (state.kind === newKind) return;
     state.kind = newKind;
+    const maxIdx = newKind === 'depth' ? 5 : newKind === 'inside' ? 4 : 0;
+    if (state.rodIndex > maxIdx) state.rodIndex = 0;
     if (state.activeWorkpiece && state.activeWorkpiece.kind !== newKind) {
       state.activeWorkpiece = null;
     }
@@ -181,8 +183,8 @@
     if (state.system === newSystem) return;
     const mm = state.spec.millimetersFromHead(state.rawUnits);
     state.system = newSystem;
-    if (state.kind === 'inside') {
-      state.rodIndex = Core.MicrometerSpec.bestExtensionRodIndex(mm, newSystem);
+    if (state.kind !== 'outside') {
+      state.rodIndex = Core.MicrometerSpec.bestExtensionRodIndex(mm, newSystem, state.kind);
     }
     recompute();
     const converted = state.spec.rawUnitsFromMillimeters(mm);
@@ -205,11 +207,12 @@
   }
 
   function setRodIndex(newIndex) {
-    const idx = Math.max(0, Math.min(4, Number(newIndex) | 0));
+    const maxIdx = state.kind === 'depth' ? 5 : 4;
+    const idx = Math.max(0, Math.min(maxIdx, Number(newIndex) | 0));
     if (state.rodIndex === idx) return;
     state.rodIndex = idx;
     recompute();
-    if (state.activeWorkpiece && state.kind === 'inside') {
+    if (state.activeWorkpiece && state.kind !== 'outside') {
       const total = state.spec.totalRawUnitsFromMillimeters(state.activeWorkpiece.thicknessMm);
       if (total < state.spec.minTotalRawUnits || total > state.spec.maxTotalRawUnits) {
         state.activeWorkpiece = null;
@@ -227,8 +230,8 @@
       renderAll();
       return;
     }
-    if (state.kind === 'inside') {
-      state.rodIndex = Core.MicrometerSpec.bestExtensionRodIndex(wp.thicknessMm, state.system);
+    if (state.kind !== 'outside') {
+      state.rodIndex = Core.MicrometerSpec.bestExtensionRodIndex(wp.thicknessMm, state.system, state.kind);
       recompute();
     }
     state.activeWorkpiece = wp;
@@ -282,9 +285,9 @@
     const val = Number(cleaned);
     if (!cleaned || !Number.isFinite(val)) return;
 
-    if (state.kind === 'inside') {
+    if (state.kind !== 'outside') {
       const mm = state.system === 'metric' ? val : val * 25.4;
-      state.rodIndex = Core.MicrometerSpec.bestExtensionRodIndex(mm, state.system);
+      state.rodIndex = Core.MicrometerSpec.bestExtensionRodIndex(mm, state.system, state.kind);
       recompute();
     }
     const target = state.spec.rawUnitsFromSystemValue(val);
@@ -312,7 +315,7 @@
       const mats = ['steel', 'brass', 'copper', 'anodizedAluminum'];
       state.activeWorkpiece = {
         id: 'quiz-mystery',
-        name: state.kind === 'outside' ? 'Mystery Part' : 'Mystery Bore',
+        name: state.kind === 'outside' ? 'Mystery Part' : state.kind === 'inside' ? 'Mystery Bore' : 'Mystery Blind Hole',
         thicknessMm: state.spec.millimetersFromHead(candidate),
         material: mats[Math.floor(Math.random() * mats.length)],
         kind: state.kind,
@@ -377,15 +380,18 @@
   }
 
   function populateSelects() {
-    const rodOpts = Core.EXTENSION_RODS.map(
-      (r) => `<option value="${r.index}" ${r.index === state.rodIndex ? 'selected' : ''}>${r.rodName(state.system)}</option>`
+    const rods = Core.rodsForKind(state.kind);
+    const rodOpts = rods.map(
+      (r) => `<option value="${r.index}" ${r.index === state.rodIndex ? 'selected' : ''}>${r.rodName(state.system, state.kind)}</option>`
     ).join('');
     el('rodSelectHeader').innerHTML = rodOpts;
     el('rodSelectSidebar').innerHTML = rodOpts;
 
-    const presets = state.kind === 'outside' ? Core.OUTSIDE_PRESETS : Core.INSIDE_PRESETS;
-    const noneLabel = state.kind === 'outside' ? 'None (Free Spindle)' : 'None (Free Head)';
-    const mysteryLabel = state.kind === 'outside' ? '🎲 Random Mystery Part' : '🎲 Random Mystery Bore';
+    const presets = Core.presetsForKind(state.kind);
+    const noneLabel =
+      state.kind === 'outside' ? 'None (Free Spindle)' : state.kind === 'inside' ? 'None (Free Head)' : 'None (Free Depth Rod)';
+    const mysteryLabel =
+      state.kind === 'outside' ? '🎲 Random Mystery Part' : state.kind === 'inside' ? '🎲 Random Mystery Bore' : '🎲 Random Mystery Depth';
     const curId = state.activeWorkpiece ? (state.activeWorkpiece.isMystery ? '__mystery__' : state.activeWorkpiece.id) : '';
     const partOpts = [
       `<option value="" ${curId === '' ? 'selected' : ''}>${noneLabel}</option>`,
@@ -403,6 +409,7 @@
     // Segmented button states
     el('btnKindOutside').classList.toggle('active', state.kind === 'outside');
     el('btnKindInside').classList.toggle('active', state.kind === 'inside');
+    el('btnKindDepth').classList.toggle('active', state.kind === 'depth');
     el('btnSysMetric').classList.toggle('active', state.system === 'metric');
     el('btnSysImperial').classList.toggle('active', state.system === 'imperial');
     el('btnScaleStandard').classList.toggle('active', state.scaleType === 'standard');
@@ -425,20 +432,24 @@
       badge.textContent = 'LOCKED';
       badge.className = 'pill pill-red';
     } else if (clamped) {
-      badge.textContent = state.kind === 'outside' ? 'RATCHET CONTACT' : 'BORE WALL CONTACT';
+      badge.textContent =
+        state.kind === 'outside' ? 'RATCHET CONTACT' : state.kind === 'inside' ? 'BORE WALL CONTACT' : 'BOTTOM CONTACT';
       badge.className = 'pill pill-orange';
     } else {
       badge.className = 'pill hidden';
     }
 
-    el('dragHint').classList.toggle('hidden', state.kind === 'inside');
-    el('rodSelectHeader').classList.toggle('hidden', state.kind !== 'inside');
+    el('dragHint').classList.toggle('hidden', state.kind !== 'outside');
+    el('rodSelectHeader').classList.toggle('hidden', state.kind === 'outside');
 
     // Loupe visibility & HUD badges
     el('loupeContainer').classList.toggle('hidden', !state.showLoupe);
     const baseBadge = el('loupeBaseBadge');
     if (spec.kind === 'inside') {
       baseBadge.textContent = `Base + Rod: ${spec.formatTotal(spec.baseOffsetRawUnits)}`;
+      baseBadge.classList.remove('hidden');
+    } else if (spec.kind === 'depth') {
+      baseBadge.textContent = `Reversed Scale • Rod +${spec.formatTotal(spec.baseOffsetRawUnits)}`;
       baseBadge.classList.remove('hidden');
     } else {
       baseBadge.classList.add('hidden');
@@ -473,11 +484,12 @@
     ['btnRevMinus', 'btnRevPlus', 'btnDivMinus', 'btnDivPlus', 'btnVernierMinus', 'btnVernierPlus', 'btnDirectSet', 'btnZero'].forEach(
       (id) => { el(id).disabled = state.isLocked; }
     );
-    el('btnZero').textContent = state.kind === 'outside' ? 'Zero' : 'Min';
+    el('btnZero').textContent = state.kind === 'outside' ? 'Zero' : state.kind === 'depth' ? 'Flush' : 'Min';
     el('jumpGroup').classList.toggle('hidden', state.isPracticeActive && state.practiceKind === 'readScale');
 
     // Readout Card
-    el('readoutHeading').textContent = state.kind === 'outside' ? 'Outside Measurement' : 'Inside Bore Diameter';
+    el('readoutHeading').textContent =
+      state.kind === 'outside' ? 'Outside Measurement' : state.kind === 'inside' ? 'Inside Bore Diameter' : 'Depth Measurement';
     el('resPill').textContent = spec.resolutionBadge;
     if (state.effectiveReadoutHidden) {
       el('readoutValue').textContent = state.system === 'metric' ? '•••.••• mm' : '•.••••"';
@@ -486,7 +498,9 @@
     } else {
       el('readoutValue').textContent = breakdown.formattedTotal;
       el('secondaryValue').textContent = `⇄ ${breakdown.formattedSecondary}`;
-      el('contactLabel').textContent = clamped ? (state.kind === 'outside' ? '✓ Contact' : '✓ Bore Contact') : '';
+      el('contactLabel').textContent = clamped
+        ? state.kind === 'outside' ? '✓ Contact' : state.kind === 'inside' ? '✓ Bore Contact' : '✓ Bottom Contact'
+        : '';
     }
 
     // Breakdown Card
@@ -516,17 +530,24 @@
          </div>`;
     }
 
-    // Extension Rod & Workpiece Cards
+    // Extension / Depth Rod & Workpiece Cards
     populateSelects();
-    el('rodCard').classList.toggle('hidden', state.kind !== 'inside');
+    el('rodCard').classList.toggle('hidden', state.kind === 'outside');
+    el('rodCardHeading').textContent = state.kind === 'depth' ? 'Interchangeable Depth Rods' : 'Extension Rod Set';
+    el('rodCardHint').textContent =
+      state.kind === 'depth'
+        ? 'Depth micrometers use interchangeable rods (0–150 mm / 0–6") and a REVERSED sleeve scale covered by the thimble as depth increases.'
+        : 'Tubular inside micrometers add the head minimum + attached extension rod to the sleeve & thimble reading.';
     el('rodRangeLabel').textContent = spec.rangeBadge;
 
     el('workpieceCard').classList.toggle('hidden', state.isPracticeActive);
-    el('workpieceHeading').textContent = state.kind === 'inside' ? 'Internal Bore / Ring Gage' : 'Workpiece / Gage Part';
+    el('workpieceHeading').textContent =
+      state.kind === 'inside' ? 'Internal Bore / Ring Gage' : state.kind === 'depth' ? 'Blind Hole / Step Block' : 'Workpiece / Gage Part';
     el('btnRemovePart').classList.toggle('hidden', !state.activeWorkpiece);
     const clampBtn = el('btnClampPart');
     clampBtn.classList.toggle('hidden', !state.activeWorkpiece);
-    clampBtn.textContent = state.kind === 'inside' ? 'Expand to Bore Wall' : 'Clamp Ratchet to Part';
+    clampBtn.textContent =
+      state.kind === 'inside' ? 'Expand to Bore Wall' : state.kind === 'depth' ? 'Plunge Rod to Bottom' : 'Clamp Ratchet to Part';
     clampBtn.disabled = clamped || state.isLocked;
 
     const mHint = el('mysteryHint');
@@ -534,6 +555,8 @@
       mHint.textContent =
         state.kind === 'inside'
           ? 'Expand outward until both tips touch the bore walls, then read Base + Rod + Scale!'
+          : state.kind === 'depth'
+          ? 'Plunge the depth rod until it touches the floor, then read Rod Offset + Covered Reversed Scale!'
           : 'Close the spindle until the ratchet stops, then read the micrometer scale!';
       mHint.classList.remove('hidden');
     } else {
@@ -555,6 +578,8 @@
       el('quizPromptText').textContent =
         state.kind === 'inside'
           ? `Remember to add Base + Rod (${spec.formatTotal(spec.baseOffsetRawUnits)})!`
+          : state.kind === 'depth'
+          ? `Reversed scale! Read the last COVERED mark + Rod Offset (${spec.formatTotal(spec.baseOffsetRawUnits)}) + thimble${state.scaleType === 'vernier' ? ' + vernier' : ''}.`
           : `Inspect the sleeve, thimble${state.scaleType === 'vernier' ? ', and vernier lines' : ''} and enter the exact reading:`;
       el('quizTargetDisplay').textContent = spec.formatHead(state.practiceTargetRawUnits);
 
@@ -571,6 +596,8 @@
     const basePrefix =
       state.kind === 'inside'
         ? `0. Start with Base Head + Extension Rod (${spec.formatTotal(spec.baseOffsetRawUnits)}).\n`
+        : state.kind === 'depth'
+        ? `0. REVERSED SCALE: Start with Depth Rod Offset (${spec.formatTotal(spec.baseOffsetRawUnits)}), and read marks COVERED by the thimble (0 → max from right to left).\n`
         : '';
     let steps;
     if (state.system === 'metric' && state.scaleType === 'standard') {
@@ -636,7 +663,8 @@
         ? state.scaleType === 'vernier' ? 0.5 : 2.0
         : state.system === 'metric' ? 42.0 : 19.0;
 
-      const delta = Math.abs(dx) > Math.abs(dy) * 1.4 ? (dx * hSens) / scale : (dy * vSens) / scale;
+      const signedDx = state.kind === 'depth' ? -dx : dx;
+      const delta = Math.abs(dx) > Math.abs(dy) * 1.4 ? (signedDx * hSens) / scale : (dy * vSens) / scale;
       applyContinuousDelta(delta);
     });
 
@@ -717,6 +745,7 @@
   function bindUI() {
     el('btnKindOutside').addEventListener('click', () => setKind('outside'));
     el('btnKindInside').addEventListener('click', () => setKind('inside'));
+    el('btnKindDepth').addEventListener('click', () => setKind('depth'));
     el('btnSysMetric').addEventListener('click', () => setSystem('metric'));
     el('btnSysImperial').addEventListener('click', () => setSystem('imperial'));
     el('btnScaleStandard').addEventListener('click', () => setScaleType('standard'));
@@ -782,7 +811,7 @@
       } else if (val === '__mystery__') {
         selectWorkpiece(Core.randomMysteryWorkpiece(state.spec));
       } else {
-        const list = state.kind === 'outside' ? Core.OUTSIDE_PRESETS : Core.INSIDE_PRESETS;
+        const list = Core.presetsForKind(state.kind);
         const found = list.find((p) => p.id === val);
         selectWorkpiece(found || null);
       }
@@ -813,6 +842,7 @@
 
       if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); setKind('outside'); return; }
       if (mod && e.key.toLowerCase() === 'i') { e.preventDefault(); setKind('inside'); return; }
+      if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); setKind('depth'); return; }
       if (mod && e.key === '1') { e.preventDefault(); setSystem('metric'); setScaleType('standard'); return; }
       if (mod && e.key === '2') { e.preventDefault(); setSystem('metric'); setScaleType('vernier'); return; }
       if (mod && e.key === '3') { e.preventDefault(); setSystem('imperial'); setScaleType('standard'); return; }

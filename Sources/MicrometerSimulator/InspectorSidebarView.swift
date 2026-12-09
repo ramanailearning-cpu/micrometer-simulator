@@ -15,7 +15,7 @@ struct InspectorSidebarView: View {
                 readoutCard
                 breakdownCard
 
-                if viewModel.kind == .inside {
+                if viewModel.kind != .outside {
                     extensionRodCard
                 }
 
@@ -38,7 +38,14 @@ struct InspectorSidebarView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(viewModel.kind == .outside ? "OUTSIDE MEASUREMENT" : "INSIDE BORE DIAMETER")
+                let heading: String = {
+                    switch viewModel.kind {
+                    case .outside: return "OUTSIDE MEASUREMENT"
+                    case .inside: return "INSIDE BORE DIAMETER"
+                    case .depth: return "DEPTH MEASUREMENT"
+                    }
+                }()
+                Text(heading)
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(.secondary)
                     .tracking(0.6)
@@ -77,7 +84,14 @@ struct InspectorSidebarView: View {
                         Spacer()
 
                         if viewModel.isClampedOnWorkpiece {
-                            Label(viewModel.kind == .outside ? "Contact" : "Bore Contact", systemImage: "checkmark.circle.fill")
+                            let cLabel: String = {
+                                switch viewModel.kind {
+                                case .outside: return "Contact"
+                                case .inside: return "Bore Contact"
+                                case .depth: return "Bottom Contact"
+                                }
+                            }()
+                            Label(cLabel, systemImage: "checkmark.circle.fill")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.orange)
                         }
@@ -165,12 +179,13 @@ struct InspectorSidebarView: View {
         )
     }
 
-    // MARK: - Extension Rod Card (Inside Micrometer Only)
+    // MARK: - Extension / Depth Rod Card
 
     private var extensionRodCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let isDepth = viewModel.kind == .depth
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("EXTENSION ROD SET")
+                Text(isDepth ? "INTERCHANGEABLE DEPTH RODS" : "EXTENSION ROD SET")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(.secondary)
                     .tracking(0.6)
@@ -180,15 +195,17 @@ struct InspectorSidebarView: View {
                     .foregroundStyle(.indigo)
             }
 
-            Picker("Extension Rod", selection: $viewModel.extensionRod) {
-                ForEach(ExtensionRod.allOptions) { rod in
-                    Text(rod.rodName(for: viewModel.system)).tag(rod)
+            Picker("Rod", selection: $viewModel.extensionRod) {
+                ForEach(ExtensionRod.options(for: viewModel.kind)) { rod in
+                    Text(rod.rodName(for: viewModel.system, kind: viewModel.kind)).tag(rod)
                 }
             }
             .labelsHidden()
             .controlSize(.regular)
 
-            Text("Tubular inside micrometers add the head minimum + attached extension rod to the sleeve & thimble reading.")
+            Text(isDepth
+                 ? "Depth micrometers use interchangeable rods (0–150 mm / 0–6\") and a REVERSED sleeve scale covered by the thimble as depth increases."
+                 : "Tubular inside micrometers add the head minimum + attached extension rod to the sleeve & thimble reading.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -200,15 +217,57 @@ struct InspectorSidebarView: View {
         )
     }
 
-    // MARK: - Workpiece / Bore Card
+    // MARK: - Workpiece / Bore / Depth Block Card
 
     private var workpieceCard: some View {
-        let isInside = viewModel.kind == .inside
-        let presets = Workpiece.presets(for: viewModel.kind)
+        let kind = viewModel.kind
+        let presets = Workpiece.presets(for: kind)
+        let cardTitle: String = {
+            switch kind {
+            case .outside: return "WORKPIECE / GAGE PART"
+            case .inside: return "INTERNAL BORE / RING GAGE"
+            case .depth: return "BLIND HOLE / STEP BLOCK"
+            }
+        }()
+        let noneTitle: String = {
+            switch kind {
+            case .outside: return "None (Free Spindle)"
+            case .inside: return "None (Free Head)"
+            case .depth: return "None (Free Depth Rod)"
+            }
+        }()
+        let mysteryTitle: String = {
+            switch kind {
+            case .outside: return "Random Mystery Part"
+            case .inside: return "Random Mystery Bore"
+            case .depth: return "Random Mystery Depth"
+            }
+        }()
+        let placeholderTitle: String = {
+            switch kind {
+            case .outside: return "Insert Sample Part…"
+            case .inside: return "Insert Ring Gage / Bore…"
+            case .depth: return "Place Blind Hole / Step…"
+            }
+        }()
+        let clampTitle: String = {
+            switch kind {
+            case .outside: return "Clamp Ratchet to Part"
+            case .inside: return "Expand to Bore Wall"
+            case .depth: return "Plunge Rod to Bottom"
+            }
+        }()
+        let clampIcon: String = {
+            switch kind {
+            case .outside: return "arrow.right.to.line.compact"
+            case .inside: return "arrow.left.and.right.circle"
+            case .depth: return "arrow.left.to.line.compact"
+            }
+        }()
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(isInside ? "INTERNAL BORE / RING GAGE" : "WORKPIECE / GAGE PART")
+                Text(cardTitle)
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(.secondary)
                     .tracking(0.6)
@@ -223,7 +282,7 @@ struct InspectorSidebarView: View {
             }
 
             Menu {
-                Button(isInside ? "None (Free Head)" : "None (Free Spindle)") {
+                Button(noneTitle) {
                     viewModel.selectWorkpiece(nil)
                 }
                 Divider()
@@ -233,15 +292,13 @@ struct InspectorSidebarView: View {
                     }
                 }
                 Divider()
-                Button(isInside ? "Random Mystery Bore" : "Random Mystery Part") {
+                Button(mysteryTitle) {
                     viewModel.selectWorkpiece(Workpiece.randomMystery(for: viewModel.spec))
                 }
             } label: {
                 HStack {
-                    Image(systemName: viewModel.activeWorkpiece == nil
-                          ? (isInside ? "circle.dashed" : "cube.transparent")
-                          : (isInside ? "circle.inset.filled" : "cube.fill"))
-                    Text(viewModel.activeWorkpiece?.name ?? (isInside ? "Insert Ring Gage / Bore…" : "Insert Sample Part…"))
+                    Image(systemName: viewModel.activeWorkpiece == nil ? "cube.transparent" : "cube.fill")
+                    Text(viewModel.activeWorkpiece?.name ?? placeholderTitle)
                         .lineLimit(1)
                     Spacer()
                 }
@@ -254,11 +311,8 @@ struct InspectorSidebarView: View {
                     Button {
                         viewModel.clampToWorkpiece()
                     } label: {
-                        Label(
-                            isInside ? "Expand to Bore Wall" : "Clamp Ratchet to Part",
-                            systemImage: isInside ? "arrow.left.and.right.circle" : "arrow.right.to.line.compact"
-                        )
-                        .frame(maxWidth: .infinity)
+                        Label(clampTitle, systemImage: clampIcon)
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -266,9 +320,14 @@ struct InspectorSidebarView: View {
                 }
 
                 if part.isMystery {
-                    Text(isInside
-                         ? "Expand the micrometer outward until both tips touch the bore walls, then read Base + Rod + Scale!"
-                         : "Close the spindle until the ratchet stops, then read the micrometer scale!")
+                    let hint: String = {
+                        switch kind {
+                        case .outside: return "Close the spindle until the ratchet stops, then read the micrometer scale!"
+                        case .inside: return "Expand outward until both tips touch the bore walls, then read Base + Rod + Scale!"
+                        case .depth: return "Plunge the depth rod until it contacts the floor, then read Rod Offset + Covered Reversed Scale!"
+                        }
+                    }()
+                    Text(hint)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -312,9 +371,16 @@ struct InspectorSidebarView: View {
 
             switch viewModel.practiceKind {
             case .readScale:
-                let extra = viewModel.kind == .inside
-                    ? "Remember to include Base + Rod (\(viewModel.spec.formatTotal(totalRawUnits: viewModel.spec.baseOffsetRawUnits)))!"
-                    : "Inspect the sleeve, thimble\(viewModel.scaleType == .vernier ? ", and vernier lines" : "") and enter the exact reading:"
+                let extra: String = {
+                    switch viewModel.kind {
+                    case .outside:
+                        return "Inspect the sleeve, thimble\(viewModel.scaleType == .vernier ? ", and vernier lines" : "") and enter the exact reading:"
+                    case .inside:
+                        return "Remember to include Base + Rod (\(viewModel.spec.formatTotal(totalRawUnits: viewModel.spec.baseOffsetRawUnits)))!"
+                    case .depth:
+                        return "Reversed scale! Read the last COVERED mark + Rod Offset (\(viewModel.spec.formatTotal(totalRawUnits: viewModel.spec.baseOffsetRawUnits))) + thimble\(viewModel.scaleType == .vernier ? " + vernier" : "")."
+                    }
+                }()
                 Text(extra)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -389,9 +455,16 @@ struct InspectorSidebarView: View {
     // MARK: - Quick Reading Reference Card
 
     private var howToReadCard: some View {
-        let basePrefix: String = viewModel.kind == .inside
-            ? "0. Start with Base Head + Extension Rod (\(viewModel.spec.formatTotal(totalRawUnits: viewModel.spec.baseOffsetRawUnits))).\n"
-            : ""
+        let basePrefix: String = {
+            switch viewModel.kind {
+            case .outside:
+                return ""
+            case .inside:
+                return "0. Start with Base Head + Extension Rod (\(viewModel.spec.formatTotal(totalRawUnits: viewModel.spec.baseOffsetRawUnits))).\n"
+            case .depth:
+                return "0. REVERSED SCALE: Start with Depth Rod Offset (\(viewModel.spec.formatTotal(totalRawUnits: viewModel.spec.baseOffsetRawUnits))), and read marks COVERED by the thimble (0 → max from right to left).\n"
+            }
+        }()
 
         return VStack(alignment: .leading, spacing: 6) {
             Text("HOW TO READ THIS MICROMETER")

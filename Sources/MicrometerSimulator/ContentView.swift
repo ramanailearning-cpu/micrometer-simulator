@@ -20,8 +20,8 @@ struct ContentView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 155)
-                .help("Switch between Outside and Inside Micrometer (⌘O / ⌘I)")
+                .frame(width: 210)
+                .help("Switch between Outside, Inside, and Depth Micrometer (⌘O / ⌘I / ⌘D)")
 
                 Picker("System", selection: $viewModel.system) {
                     ForEach(MeasurementSystem.allCases) { sys in
@@ -115,10 +115,14 @@ struct ContentView: View {
                         .padding(.vertical, 2)
                         .background(Color.red.opacity(0.88), in: Capsule())
                 } else if viewModel.isClampedOnWorkpiece {
-                    Label(
-                        viewModel.kind == .outside ? "RATCHET CONTACT" : "BORE WALL CONTACT",
-                        systemImage: "dot.radiowaves.left.and.right"
-                    )
+                    let contactTitle: String = {
+                        switch viewModel.kind {
+                        case .outside: return "RATCHET CONTACT"
+                        case .inside: return "BORE WALL CONTACT"
+                        case .depth: return "BOTTOM CONTACT"
+                        }
+                    }()
+                    Label(contactTitle, systemImage: "dot.radiowaves.left.and.right")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 7)
@@ -128,16 +132,16 @@ struct ContentView: View {
 
                 Spacer()
 
-                if viewModel.kind == .inside {
-                    Picker("Extension Rod", selection: $viewModel.extensionRod) {
-                        ForEach(ExtensionRod.allOptions) { rod in
-                            Text(rod.rodName(for: viewModel.system)).tag(rod)
+                if viewModel.kind != .outside {
+                    Picker("Rod", selection: $viewModel.extensionRod) {
+                        ForEach(ExtensionRod.options(for: viewModel.kind)) { rod in
+                            Text(rod.rodName(for: viewModel.system, kind: viewModel.kind)).tag(rod)
                         }
                     }
                     .labelsHidden()
                     .controlSize(.small)
-                    .frame(width: 195)
-                    .help("Select interchangeable extension rod")
+                    .frame(width: 200)
+                    .help(viewModel.kind == .inside ? "Select interchangeable extension rod" : "Select interchangeable depth rod")
                 } else {
                     Text("Drag or scroll thimble • Hold ⇧ for micro-step • Click lock nut")
                         .font(.system(size: 11))
@@ -240,7 +244,7 @@ struct ContentView: View {
                     }
                 }
 
-                Button(viewModel.kind == .outside ? "Zero" : "Min") {
+                Button(viewModel.kind == .outside ? "Zero" : (viewModel.kind == .depth ? "Flush" : "Min")) {
                     viewModel.zeroMicrometer()
                 }
                 .controlSize(.small)

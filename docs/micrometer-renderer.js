@@ -10,7 +10,9 @@
   const DESIGN_H = 350;
   const OUTSIDE_AXIS_Y = 122;
   const INSIDE_AXIS_Y = 175;
+  const DEPTH_AXIS_Y = 175;
   const ANVIL_FACE_X = 156;
+  const DEPTH_BASE_FACE_X = 310;
   const MAX_TRAVEL_PX = 175;
   const LOCK_CENTER_X = 382;
   const SCALE_START_X = 426;
@@ -134,7 +136,7 @@
     const { breakdown, spec } = state;
     const travel = breakdown.normalizedOpening * MAX_TRAVEL_PX;
     const thimbleEdgeX = SCALE_START_X + travel;
-    const axisY = spec.kind === 'outside' ? OUTSIDE_AXIS_Y : INSIDE_AXIS_Y;
+    const axisY = spec.kind === 'outside' ? OUTSIDE_AXIS_Y : (spec.kind === 'depth' ? DEPTH_AXIS_Y : INSIDE_AXIS_Y);
 
     if (spec.kind === 'outside') {
       const spindleTipX = ANVIL_FACE_X + travel;
@@ -145,7 +147,7 @@
       drawLockNut(ctx, axisY, state.isLocked, state.lockWarningPulse);
       drawSleeve(ctx, state, axisY, thimbleEdgeX);
       drawOutsideThimbleAndRatchet(ctx, state, axisY, thimbleEdgeX);
-    } else {
+    } else if (spec.kind === 'inside') {
       const leftTipX = spec.extensionRod.index === 0 ? 236 : 94;
       const rightTipX = thimbleEdgeX + INSIDE_RIGHT_LEN;
       drawInsideBoreWorkpiece(ctx, state, axisY, leftTipX, rightTipX);
@@ -154,6 +156,16 @@
       drawSleeve(ctx, state, axisY, thimbleEdgeX);
       drawInsideThimbleAndTip(ctx, state, axisY, thimbleEdgeX);
       drawInsideSpanGuide(ctx, state, axisY, leftTipX, rightTipX);
+    } else {
+      const depthThimbleEdgeX = SCALE_START_X + (MAX_TRAVEL_PX - travel);
+      const rodTipX = DEPTH_BASE_FACE_X - travel;
+      drawDepthWorkpiece(ctx, state, axisY, rodTipX);
+      drawDepthRod(ctx, state, axisY, rodTipX);
+      drawDepthBase(ctx, axisY, spec);
+      drawLockNut(ctx, axisY, state.isLocked, state.lockWarningPulse);
+      drawSleeve(ctx, state, axisY, depthThimbleEdgeX);
+      drawOutsideThimbleAndRatchet(ctx, state, axisY, depthThimbleEdgeX);
+      drawDepthSpanGuide(ctx, state, axisY, rodTipX);
     }
 
     ctx.restore();
@@ -467,6 +479,216 @@
     ctx.fillText(text, (leftTipX + rightTipX) / 2, guideY + 15);
   }
 
+  function drawDepthWorkpiece(ctx, state, axisY, rodTipX) {
+    const wp = state.activeWorkpiece;
+    if (!wp || wp.kind !== 'depth') return;
+    const spec = state.spec;
+    const stopUnits = spec.rawUnitsFromMillimeters(wp.thicknessMm);
+    const stopTravel = (stopUnits / spec.maxRawUnits) * MAX_TRAVEL_PX;
+    const floorX = DEPTH_BASE_FACE_X - stopTravel;
+
+    const blockLeftX = 44;
+    const blockH = 236;
+    const topY = axisY - blockH / 2;
+    const botY = axisY + blockH / 2;
+    const pocketHalfH = 46;
+
+    // Blind pocket cavity shading
+    const cavW = Math.max(2, DEPTH_BASE_FACE_X - floorX);
+    ctx.fillStyle = makeVerticalGradient(ctx, floorX, axisY - pocketHalfH, pocketHalfH * 2, [
+      'rgba(0,0,0,0.20)',
+      'rgba(0,0,0,0.06)',
+      'rgba(255,255,255,0.05)',
+      'rgba(0,0,0,0.06)',
+      'rgba(0,0,0,0.20)',
+    ]);
+    ctx.fillRect(floorX, axisY - pocketHalfH, cavW, pocketHalfH * 2);
+
+    // U-shaped hatched machined step/blind-hole block
+    ctx.beginPath();
+    ctx.moveTo(blockLeftX, topY);
+    ctx.lineTo(DEPTH_BASE_FACE_X, topY);
+    ctx.lineTo(DEPTH_BASE_FACE_X, axisY - pocketHalfH);
+    ctx.lineTo(floorX, axisY - pocketHalfH);
+    ctx.lineTo(floorX, axisY + pocketHalfH);
+    ctx.lineTo(DEPTH_BASE_FACE_X, axisY + pocketHalfH);
+    ctx.lineTo(DEPTH_BASE_FACE_X, botY);
+    ctx.lineTo(blockLeftX, botY);
+    ctx.closePath();
+
+    ctx.fillStyle = makeVerticalGradient(ctx, blockLeftX, topY, blockH, materialColors(wp.material));
+    ctx.fill();
+
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+    ctx.lineWidth = 1;
+    for (let x = blockLeftX - blockH; x < DEPTH_BASE_FACE_X + blockH; x += 13) {
+      ctx.beginPath();
+      ctx.moveTo(x, topY);
+      ctx.lineTo(x + blockH, botY);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.moveTo(blockLeftX, topY);
+    ctx.lineTo(DEPTH_BASE_FACE_X, topY);
+    ctx.lineTo(DEPTH_BASE_FACE_X, axisY - pocketHalfH);
+    ctx.lineTo(floorX, axisY - pocketHalfH);
+    ctx.lineTo(floorX, axisY + pocketHalfH);
+    ctx.lineTo(DEPTH_BASE_FACE_X, axisY + pocketHalfH);
+    ctx.lineTo(DEPTH_BASE_FACE_X, botY);
+    ctx.lineTo(blockLeftX, botY);
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle =
+      wp.material === 'ceramic' || wp.material === 'anodizedAluminum'
+        ? 'rgba(255,255,255,0.88)'
+        : 'rgba(0,0,0,0.65)';
+    ctx.font = '700 9.8px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const title = wp.isMystery ? 'MYSTERY BLIND HOLE / STEP' : wp.name.toUpperCase();
+    ctx.fillText(title, (blockLeftX + DEPTH_BASE_FACE_X) / 2, topY + 24);
+
+    const isContact = Math.abs(rodTipX - floorX) < 1.3;
+    if (isContact) {
+      ctx.beginPath();
+      ctx.moveTo(floorX, axisY - 15);
+      ctx.lineTo(floorX, axisY + 15);
+      ctx.strokeStyle = '#ff9500';
+      ctx.lineWidth = 3.0;
+      ctx.stroke();
+    } else if (rodTipX > floorX + 2) {
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(floorX + 2, axisY);
+      ctx.lineTo(rodTipX - 2, axisY);
+      ctx.strokeStyle = 'rgba(59,130,246,0.55)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawDepthRod(ctx, state, axisY, rodTipX) {
+    const rodHalfH = 5.5;
+    const rodW = Math.max(4, DEPTH_BASE_FACE_X + 16 - rodTipX);
+    fillCylinderMetal(ctx, rodTipX, axisY - rodHalfH, rodW, rodHalfH * 2, 1, 'shiny');
+    ctx.fillStyle = '#3d424d';
+    ctx.fillRect(rodTipX, axisY - rodHalfH, 4.5, rodHalfH * 2);
+    ctx.strokeStyle = state.ratchetContactPulse ? '#ff9500' : 'rgba(0,0,0,0.42)';
+    ctx.lineWidth = state.ratchetContactPulse ? 1.8 : 0.9;
+    ctx.strokeRect(rodTipX, axisY - rodHalfH, rodW, rodHalfH * 2);
+  }
+
+  function drawDepthBase(ctx, axisY, spec) {
+    const baseW = 38;
+    const baseH = 248;
+    const topY = axisY - baseH / 2;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.30)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetX = 2;
+    ctx.shadowOffsetY = 3;
+    roundedRectPath(ctx, DEPTH_BASE_FACE_X, topY, baseW, baseH, 4);
+    const bGrad = ctx.createLinearGradient(DEPTH_BASE_FACE_X, topY, DEPTH_BASE_FACE_X + baseW, topY);
+    bGrad.addColorStop(0, '#adb5bf');
+    bGrad.addColorStop(0.35, '#ebf0f5');
+    bGrad.addColorStop(0.7, '#c2c9d4');
+    bGrad.addColorStop(1, '#8a919e');
+    ctx.fillStyle = bGrad;
+    ctx.fill();
+    ctx.restore();
+
+    roundedRectPath(ctx, DEPTH_BASE_FACE_X, topY, baseW, baseH, 4);
+    ctx.strokeStyle = 'rgba(0,0,0,0.50)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Lapped reference face highlight strip
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.fillRect(DEPTH_BASE_FACE_X, topY + 3, 4, baseH - 6);
+
+    const enamelStops = spec.system === 'metric' ? ['#33546e', '#1f364a'] : ['#3d4257', '#262938'];
+    const wings = [
+      { x: DEPTH_BASE_FACE_X + 6, y: topY + 12, w: 26, h: 74, text: spec.rangeBadge, color: 'rgba(255,255,255,0.92)', font: '700 9.5px system-ui, sans-serif' },
+      { x: DEPTH_BASE_FACE_X + 6, y: topY + baseH - 86, w: 26, h: 74, text: spec.resolutionBadge, color: '#c2e3ff', font: '600 8.8px ui-monospace, SFMono-Regular, Menlo, monospace' },
+    ];
+    for (const w of wings) {
+      roundedRectPath(ctx, w.x, w.y, w.w, w.h, 3);
+      ctx.fillStyle = makeVerticalGradient(ctx, w.x, w.y, w.h, enamelStops);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.20)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      ctx.save();
+      ctx.translate(w.x + w.w / 2, w.y + w.h / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillStyle = w.color;
+      ctx.font = w.font;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(w.text, 0, 0);
+      ctx.restore();
+    }
+
+    // Boss collar connecting base to lock nut
+    fillCylinderMetal(ctx, DEPTH_BASE_FACE_X + baseW, axisY - 26, 22, 52, 2, 'normal');
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = 0.9;
+    ctx.strokeRect(DEPTH_BASE_FACE_X + baseW, axisY - 26, 22, 52);
+  }
+
+  function drawDepthSpanGuide(ctx, state, axisY, rodTipX) {
+    const guideY = axisY + 140;
+    const leftX = Math.min(rodTipX, DEPTH_BASE_FACE_X - 18);
+
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = 'rgba(130,140,155,0.45)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(rodTipX, axisY + 12);
+    ctx.lineTo(rodTipX, guideY + 6);
+    ctx.moveTo(DEPTH_BASE_FACE_X, axisY + 126);
+    ctx.lineTo(DEPTH_BASE_FACE_X, guideY + 6);
+    ctx.stroke();
+    ctx.restore();
+
+    if (DEPTH_BASE_FACE_X - rodTipX > 14) {
+      ctx.strokeStyle = 'rgba(130,140,155,0.75)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(rodTipX + 2, guideY);
+      ctx.lineTo(DEPTH_BASE_FACE_X - 2, guideY);
+      ctx.moveTo(rodTipX + 8, guideY - 4);
+      ctx.lineTo(rodTipX + 1, guideY);
+      ctx.lineTo(rodTipX + 8, guideY + 4);
+      ctx.moveTo(DEPTH_BASE_FACE_X - 8, guideY - 4);
+      ctx.lineTo(DEPTH_BASE_FACE_X - 1, guideY);
+      ctx.lineTo(DEPTH_BASE_FACE_X - 8, guideY + 4);
+      ctx.stroke();
+    }
+
+    const rodText = `ROD #${state.spec.extensionRod.index + 1} (${state.spec.rangeBadge})`;
+    const text = state.effectiveReadoutHidden
+      ? `DEPTH • REVERSED SCALE • ${rodText}`
+      : `DEPTH: ${state.breakdown.formattedTotal}  •  ${rodText}`;
+    ctx.fillStyle = 'rgba(130,140,155,0.95)';
+    ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, Math.max(185, (leftX + DEPTH_BASE_FACE_X) / 2), guideY + 16);
+  }
+
   function drawCFrame(ctx, axisY, spec) {
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.34)';
@@ -623,11 +845,13 @@
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
+    const reversed = spec.isReversedSleeveScale;
+
     if (spec.system === 'metric') {
       const pxPerMm = MAX_TRAVEL_PX / 25;
       const isV = spec.scaleType === 'vernier';
       for (let mm = 0; mm <= 25; mm++) {
-        const x = SCALE_START_X + mm * pxPerMm;
+        const x = reversed ? SCALE_START_X + (25 - mm) * pxPerMm : SCALE_START_X + mm * pxPerMm;
         const isFive = mm % 5 === 0;
         const h = isV ? (isFive ? 11.5 : 8.5) : isFive ? 17 : 11;
         const dir = isV ? 1 : -1;
@@ -647,7 +871,7 @@
         }
 
         if (mm < 25) {
-          const hx = x + pxPerMm * 0.5;
+          const hx = reversed ? x - pxPerMm * 0.5 : x + pxPerMm * 0.5;
           ctx.beginPath();
           ctx.moveTo(hx, datumY);
           ctx.lineTo(hx, datumY + (isV ? 5.5 : 11));
@@ -660,7 +884,7 @@
       const pxPerQ = MAX_TRAVEL_PX / 40;
       const isV = spec.scaleType === 'vernier';
       for (let i = 0; i <= 40; i++) {
-        const x = SCALE_START_X + i * pxPerQ;
+        const x = reversed ? SCALE_START_X + (40 - i) * pxPerQ : SCALE_START_X + i * pxPerQ;
         const mod4 = i % 4;
         const isMajor = mod4 === 0;
         const isMid = mod4 === 2;
@@ -920,15 +1144,20 @@
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
+    const reversed = spec.isReversedSleeveScale;
+
     if (spec.system === 'metric') {
       const pxPerRaw = 46 / 1000;
       const isV = spec.scaleType === 'vernier';
       for (let mm = 0; mm <= 25; mm++) {
-        const x = junctionX - (breakdown.rawUnits - mm * 1000) * pxPerRaw;
+        const raw = mm * 1000;
+        const x = reversed
+          ? junctionX - (raw - breakdown.rawUnits) * pxPerRaw
+          : junctionX - (breakdown.rawUnits - raw) * pxPerRaw;
         if (x <= -30 || x > junctionX + 0.25) continue;
 
         const isFive = mm % 5 === 0;
-        const isActiveMajor = showGuides && mm === breakdown.sleeveMajorCount;
+        const isActiveMajor = showGuides && (reversed ? mm === breakdown.sleeveMajorCount + 1 : mm === breakdown.sleeveMajorCount);
         const dir = isV ? 1 : -1;
         const th = isV ? (isFive ? 22 : 16) : isFive ? 32 : 21;
 
@@ -947,9 +1176,12 @@
         }
 
         if (mm < 25) {
-          const hx = junctionX - (breakdown.rawUnits - (mm * 1000 + 500)) * pxPerRaw;
+          const halfRaw = raw + 500;
+          const hx = reversed
+            ? junctionX - (halfRaw - breakdown.rawUnits) * pxPerRaw
+            : junctionX - (breakdown.rawUnits - halfRaw) * pxPerRaw;
           if (hx > -20 && hx <= junctionX + 0.25) {
-            const isActiveMinor = showGuides && mm === breakdown.sleeveMajorCount && breakdown.sleeveMinorCount === 1;
+            const isActiveMinor = showGuides && !reversed && mm === breakdown.sleeveMajorCount && breakdown.sleeveMinorCount === 1;
             const hh = isV ? 11 : 22;
             ctx.beginPath();
             ctx.moveTo(hx, datumY);
@@ -972,13 +1204,16 @@
       const activeMinorIdx = activeMajorIdx + breakdown.sleeveMinorCount;
 
       for (let i = 0; i <= 40; i++) {
-        const x = junctionX - (breakdown.rawUnits - i * 250) * pxPerRaw;
+        const raw = i * 250;
+        const x = reversed
+          ? junctionX - (raw - breakdown.rawUnits) * pxPerRaw
+          : junctionX - (breakdown.rawUnits - raw) * pxPerRaw;
         if (x <= -30 || x > junctionX + 0.25) continue;
         const mod4 = i % 4;
         const isMajor = mod4 === 0;
         const isMid = mod4 === 2;
-        const isActiveMajor = showGuides && i === activeMajorIdx;
-        const isActiveMinor = showGuides && breakdown.sleeveMinorCount > 0 && i === activeMinorIdx;
+        const isActiveMajor = showGuides && (reversed ? i === activeMajorIdx + 4 : i === activeMajorIdx);
+        const isActiveMinor = showGuides && !reversed && breakdown.sleeveMinorCount > 0 && i === activeMinorIdx;
         const dir = isV ? 1 : -1;
         const th = isV ? (isMajor ? 22 : isMid ? 15 : 11) : isMajor ? 34 : isMid ? 23 : 16;
 

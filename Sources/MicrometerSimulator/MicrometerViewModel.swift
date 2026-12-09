@@ -9,6 +9,10 @@ final class MicrometerViewModel {
     var kind: MicrometerType = .outside {
         didSet {
             guard oldValue != kind else { return }
+            let maxIdx = kind == .depth ? 5 : (kind == .inside ? 4 : 0)
+            if extensionRod.index > maxIdx {
+                extensionRod = ExtensionRod(index: 0)
+            }
             if activeWorkpiece?.kind != kind {
                 activeWorkpiece = nil
             }
@@ -38,8 +42,7 @@ final class MicrometerViewModel {
     var extensionRod: ExtensionRod = ExtensionRod(index: 0) {
         didSet {
             guard oldValue != extensionRod else { return }
-            if let wp = activeWorkpiece, kind == .inside {
-                // Keep bore only if it still fits within the newly selected rod's range
+            if let wp = activeWorkpiece, kind != .outside {
                 let total = spec.totalRawUnits(fromMillimeters: wp.thicknessMm)
                 if total < spec.minTotalRawUnits || total > spec.maxTotalRawUnits {
                     activeWorkpiece = nil
@@ -59,7 +62,7 @@ final class MicrometerViewModel {
     /// Lock nut state — prevents rotation when engaged.
     var isLocked: Bool = false
 
-    /// Active physical workpiece (external part for Outside, internal bore/ring gage for Inside).
+    /// Active physical workpiece (external part for Outside, internal bore for Inside, blind hole/step for Depth).
     var activeWorkpiece: Workpiece? = nil
 
     /// Visual & training toggles
@@ -68,7 +71,7 @@ final class MicrometerViewModel {
     var showLoupe: Bool = true
     var soundEnabled: Bool = true
 
-    /// Feedback animation pulse when locked or contacting workpiece/bore
+    /// Feedback animation pulse when locked or contacting workpiece/bore/bottom
     var lockWarningPulse: Bool = false
     var ratchetContactPulse: Bool = false
 
@@ -96,7 +99,7 @@ final class MicrometerViewModel {
         ReadingBreakdown(spec: spec, rawUnits: rawUnits)
     }
 
-    /// Head-travel raw unit position where the measuring face makes contact with the active workpiece or bore wall.
+    /// Head-travel raw unit position where the measuring face makes contact with the active workpiece, bore wall, or hole floor.
     var workpieceStopRawUnits: Int {
         guard let workpiece = activeWorkpiece else { return kind == .outside ? 0 : spec.maxRawUnits }
         return spec.rawUnits(fromMillimeters: workpiece.thicknessMm)
@@ -107,7 +110,7 @@ final class MicrometerViewModel {
         switch kind {
         case .outside:
             return rawUnits <= workpieceStopRawUnits
-        case .inside:
+        case .inside, .depth:
             return rawUnits >= workpieceStopRawUnits
         }
     }
@@ -136,8 +139,8 @@ final class MicrometerViewModel {
         let oldSpec = MicrometerSpec(kind: kind, system: oldSystem, scaleType: scaleType, extensionRod: extensionRod)
         let mm = oldSpec.millimeters(fromRawUnits: rawUnits)
 
-        if kind == .inside {
-            let bestRod = MicrometerSpec.bestExtensionRod(forMillimeters: mm, system: newSystem)
+        if kind != .outside {
+            let bestRod = MicrometerSpec.bestExtensionRod(forMillimeters: mm, system: newSystem, kind: kind)
             extensionRod = bestRod
         }
 
@@ -149,7 +152,7 @@ final class MicrometerViewModel {
             switch kind {
             case .outside:
                 rawUnits = max(converted, stop)
-            case .inside:
+            case .inside, .depth:
                 rawUnits = min(converted, stop)
             }
         } else {
@@ -180,7 +183,7 @@ final class MicrometerViewModel {
                     }
                     return
                 }
-            case .inside:
+            case .inside, .depth:
                 if snapped >= stop {
                     let changed = rawUnits != stop
                     rawUnits = stop
@@ -216,7 +219,6 @@ final class MicrometerViewModel {
         step(byRawDelta: steps * spec.stepRawUnits)
     }
 
-    /// Applies continuous drag or scroll delta in raw units (with sub-unit accumulation).
     func applyContinuousDelta(_ rawDelta: Double) {
         if isLocked {
             if abs(rawDelta) > 1.5 {
@@ -258,8 +260,8 @@ final class MicrometerViewModel {
             return
         }
 
-        if kind == .inside {
-            let bestRod = MicrometerSpec.bestExtensionRod(forMillimeters: workpiece.thicknessMm, system: system)
+        if kind != .outside {
+            let bestRod = MicrometerSpec.bestExtensionRod(forMillimeters: workpiece.thicknessMm, system: system, kind: kind)
             if extensionRod != bestRod {
                 extensionRod = bestRod
             }
@@ -270,13 +272,11 @@ final class MicrometerViewModel {
 
         switch kind {
         case .outside:
-            // Open slightly wider than the external part so the user can clamp down onto it
             let clearance = min(spec.maxRawUnits, stop + spec.rawUnitsPerRevolution * 3)
             if rawUnits <= stop {
                 rawUnits = clearance
             }
-        case .inside:
-            // Retract slightly narrower than the bore wall so the user can expand outward to touch it
+        case .inside, .depth:
             let clearance = max(0, stop - spec.rawUnitsPerRevolution * 3)
             if rawUnits >= stop {
                 rawUnits = clearance
@@ -305,9 +305,9 @@ final class MicrometerViewModel {
 
         guard let value = Double(cleaned) else { return }
 
-        if kind == .inside {
+        if kind != .outside {
             let mm = system == .metric ? value : value * 25.4
-            let bestRod = MicrometerSpec.bestExtensionRod(forMillimeters: mm, system: system)
+            let bestRod = MicrometerSpec.bestExtensionRod(forMillimeters: mm, system: system, kind: kind)
             if extensionRod != bestRod {
                 extensionRod = bestRod
             }
@@ -350,9 +350,15 @@ final class MicrometerViewModel {
 
         switch practiceKind {
         case .readScale:
+            let partName: String
+            switch kind {
+            case .outside: partName = "Mystery Part"
+            case .inside: partName = "Mystery Bore"
+            case .depth: partName = "Mystery Blind Hole"
+            }
             let mystery = Workpiece(
                 id: "quiz-part-\(UUID().uuidString.prefix(5))",
-                name: kind == .outside ? "Mystery Part" : "Mystery Bore",
+                name: partName,
                 thicknessMm: spec.millimeters(fromRawUnits: candidate),
                 material: [.steel, .brass, .copper, .anodizedAluminum].randomElement() ?? .steel,
                 kind: kind,

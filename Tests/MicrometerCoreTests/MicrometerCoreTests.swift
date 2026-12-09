@@ -138,11 +138,55 @@ struct MicrometerCoreTests {
         #expect(ib.formattedTotal == "3.6245\"")
 
         // Automatic extension rod selection for bore diameters
-        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 38.0, system: .metric).index == 0)
-        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 63.5, system: .metric).index == 1)
-        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 136.842, system: .metric).index == 4)
-        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 63.5, system: .imperial).index == 1) // 2.5" -> 2–3"
-        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 114.3, system: .imperial).index == 3) // 4.5" -> 4–5"
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 38.0, system: .metric, kind: .inside).index == 0)
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 63.5, system: .metric, kind: .inside).index == 1)
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 136.842, system: .metric, kind: .inside).index == 4)
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 63.5, system: .imperial, kind: .inside).index == 1)
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 114.3, system: .imperial, kind: .inside).index == 3)
+    }
+
+    @Test("Depth Metric & Imperial micrometers with reversed scale and depth rods")
+    func depthMicrometerRodsAndReadings() {
+        // Depth Metric Vernier Rod #1 (0–25 mm)
+        let depthMetric0 = MicrometerSpec(kind: .depth, system: .metric, scaleType: .vernier, extensionRod: ExtensionRod(index: 0))
+        #expect(depthMetric0.isReversedSleeveScale)
+        #expect(depthMetric0.rangeBadge == "0–25 mm")
+        #expect(depthMetric0.baseOffsetRawUnits == 0)
+        let b499 = ReadingBreakdown(spec: depthMetric0, rawUnits: 4_990)
+        #expect(b499.sleeveMajorCount == 4)
+        #expect(b499.sleeveMinorCount == 1)
+        #expect(b499.thimbleDivision == 49)
+        #expect(b499.formattedTotal == "4.990 mm")
+
+        // Depth Metric Vernier Rod #3 (50–75 mm)
+        let depthMetric2 = MicrometerSpec(kind: .depth, system: .metric, scaleType: .vernier, extensionRod: ExtensionRod(index: 2))
+        #expect(depthMetric2.rangeBadge == "50–75 mm")
+        #expect(depthMetric2.baseOffsetRawUnits == 50_000)
+        let bDepth = ReadingBreakdown(spec: depthMetric2, rawUnits: 13_507)
+        #expect(bDepth.formattedTotal == "63.507 mm")
+        #expect(bDepth.components.first?.accent == .baseOffset)
+
+        // Depth Imperial Vernier Rod #2 (1–2")
+        let depthImp1 = MicrometerSpec(kind: .depth, system: .imperial, scaleType: .vernier, extensionRod: ExtensionRod(index: 1))
+        #expect(depthImp1.rangeBadge == "1–2\"")
+        #expect(depthImp1.baseOffsetRawUnits == 10_000)
+        let biDepth = ReadingBreakdown(spec: depthImp1, rawUnits: 3_749)
+        #expect(biDepth.formattedTotal == "1.3749\"")
+
+        // Automatic depth rod selection (0–150 mm / 0–6")
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 12.5, system: .metric, kind: .depth).index == 0)
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 25.0, system: .metric, kind: .depth).index == 0)
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 34.925, system: .metric, kind: .depth).index == 1)
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 118.435, system: .metric, kind: .depth).index == 4)
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 34.925, system: .imperial, kind: .depth).index == 1) // 1.375" -> 1–2"
+        #expect(MicrometerSpec.bestExtensionRod(forMillimeters: 88.9, system: .imperial, kind: .depth).index == 3) // 3.5" -> 3–4"
+
+        // Quiz grading for depth micrometer
+        let quizOk = QuizEvaluation.evaluate(userInput: "63.507 mm", expectedRawUnits: 13_507, spec: depthMetric2)
+        #expect(quizOk.isCorrect)
+        let quizForgotRod = QuizEvaluation.evaluate(userInput: "13.507", expectedRawUnits: 13_507, spec: depthMetric2)
+        #expect(!quizForgotRod.isCorrect)
+        #expect(quizForgotRod.errorRawUnits == -50_000)
     }
 
     @Test("Quiz evaluation grades outside and inside readings accurately")

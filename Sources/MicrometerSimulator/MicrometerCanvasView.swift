@@ -13,7 +13,9 @@ struct MicrometerCanvasView: View {
     // Core geometry constants in design space
     private let outsideAxisY: CGFloat = 122
     private let insideAxisY: CGFloat = 175
+    private let depthAxisY: CGFloat = 175
     private let anvilFaceX: CGFloat = 156
+    private let depthBaseFaceX: CGFloat = 310
     private let maxTravelPx: CGFloat = 175
     private let lockCenterX: CGFloat = 382
     private let scaleStartX: CGFloat = 426
@@ -22,7 +24,11 @@ struct MicrometerCanvasView: View {
     private let insideRightAssemblyLength: CGFloat = 236
 
     private var activeAxisY: CGFloat {
-        viewModel.kind == .outside ? outsideAxisY : insideAxisY
+        switch viewModel.kind {
+        case .outside: return outsideAxisY
+        case .inside: return insideAxisY
+        case .depth: return depthAxisY
+        }
     }
 
     var body: some View {
@@ -85,6 +91,43 @@ struct MicrometerCanvasView: View {
                             axisY: axisY,
                             leftTipX: leftTipX,
                             rightTipX: rightTipX,
+                            spec: viewModel.spec
+                        )
+
+                    case .depth:
+                        // Reversed sleeve mechanics: at depth = 0, thimble is at right (scaleStartX + maxTravelPx)
+                        // and moves LEFT as depth increases, driving the depth rod LEFT out of the ground base!
+                        let depthThimbleEdgeX = scaleStartX + (maxTravelPx - travel)
+                        let rodTipX = depthBaseFaceX - travel
+                        drawDepthWorkpieceIfPresent(
+                            in: &context,
+                            axisY: axisY,
+                            rodTipX: rodTipX
+                        )
+                        drawDepthRod(
+                            in: &context,
+                            axisY: axisY,
+                            rodTipX: rodTipX,
+                            contactPulse: viewModel.ratchetContactPulse
+                        )
+                        drawDepthBase(
+                            in: &context,
+                            axisY: axisY,
+                            spec: viewModel.spec
+                        )
+                        drawLockNut(in: &context, axisY: axisY, isLocked: viewModel.isLocked, warningPulse: viewModel.lockWarningPulse)
+                        drawSleeve(in: &context, axisY: axisY, breakdown: breakdown, thimbleEdgeX: depthThimbleEdgeX)
+                        drawOutsideThimbleAndRatchet(
+                            in: &context,
+                            axisY: axisY,
+                            breakdown: breakdown,
+                            thimbleEdgeX: depthThimbleEdgeX,
+                            ratchetPulse: viewModel.ratchetContactPulse
+                        )
+                        drawDepthDimensionGuide(
+                            in: &context,
+                            axisY: axisY,
+                            rodTipX: rodTipX,
                             spec: viewModel.spec
                         )
                     }
@@ -179,7 +222,8 @@ struct MicrometerCanvasView: View {
 
         let delta: Double
         if abs(dx) > abs(dy) * 1.4 {
-            delta = Double(dx) * horizontalSensitivity / Double(max(layout.scale, 0.25))
+            let signedDx = viewModel.kind == .depth ? -dx : dx
+            delta = Double(signedDx) * horizontalSensitivity / Double(max(layout.scale, 0.25))
         } else {
             delta = Double(dy) * verticalSensitivity / Double(max(layout.scale, 0.25))
         }
@@ -627,6 +671,243 @@ struct MicrometerCanvasView: View {
         context.draw(label, at: CGPoint(x: midX, y: guideY + 15))
     }
 
+    // MARK: - Drawing: Depth Micrometer (Base, Depth Rod, Cutaway Blind Hole & Span)
+
+    private func drawDepthWorkpieceIfPresent(
+        in context: inout GraphicsContext,
+        axisY: CGFloat,
+        rodTipX: CGFloat
+    ) {
+        guard let workpiece = viewModel.activeWorkpiece, workpiece.kind == .depth else { return }
+        let spec = viewModel.spec
+        let stopUnits = spec.rawUnits(fromMillimeters: workpiece.thicknessMm)
+        let stopTravel = CGFloat(Double(stopUnits) / Double(spec.maxRawUnits)) * maxTravelPx
+        let floorX = depthBaseFaceX - stopTravel
+
+        let blockLeftX: CGFloat = 44
+        let blockH: CGFloat = 236
+        let topY = axisY - blockH * 0.5
+        let botY = axisY + blockH * 0.5
+        let pocketHalfH: CGFloat = 46
+
+        // Solid U-shaped cutaway machined block with blind pocket extending left from depthBaseFaceX to floorX
+        let blockPath = Path { p in
+            p.move(to: CGPoint(x: blockLeftX, y: topY))
+            p.addLine(to: CGPoint(x: depthBaseFaceX, y: topY))
+            p.addLine(to: CGPoint(x: depthBaseFaceX, y: axisY - pocketHalfH))
+            p.addLine(to: CGPoint(x: floorX, y: axisY - pocketHalfH))
+            p.addLine(to: CGPoint(x: floorX, y: axisY + pocketHalfH))
+            p.addLine(to: CGPoint(x: depthBaseFaceX, y: axisY + pocketHalfH))
+            p.addLine(to: CGPoint(x: depthBaseFaceX, y: botY))
+            p.addLine(to: CGPoint(x: blockLeftX, y: botY))
+            p.closeSubpath()
+        }
+
+        // Recessed blind-hole cavity shading
+        let cavityRect = CGRect(x: floorX, y: axisY - pocketHalfH, width: max(2, depthBaseFaceX - floorX), height: pocketHalfH * 2)
+        context.fill(
+            Path(cavityRect),
+            with: .linearGradient(
+                Gradient(colors: [
+                    Color.black.opacity(0.20),
+                    Color.black.opacity(0.06),
+                    Color.white.opacity(0.05),
+                    Color.black.opacity(0.06),
+                    Color.black.opacity(0.20)
+                ]),
+                startPoint: CGPoint(x: cavityRect.minX, y: cavityRect.minY),
+                endPoint: CGPoint(x: cavityRect.minX, y: cavityRect.maxY)
+            )
+        )
+
+        // Hatched machined workpiece walls
+        let colors = materialColors(for: workpiece.material)
+        context.fill(
+            blockPath,
+            with: .linearGradient(
+                Gradient(colors: colors),
+                startPoint: CGPoint(x: blockLeftX, y: topY),
+                endPoint: CGPoint(x: blockLeftX, y: botY)
+            )
+        )
+        context.drawLayer { hatch in
+            hatch.clip(to: blockPath)
+            for x in stride(from: blockLeftX - blockH, to: depthBaseFaceX + blockH, by: 13) {
+                let hLine = Path { hp in
+                    hp.move(to: CGPoint(x: x, y: topY))
+                    hp.addLine(to: CGPoint(x: x + blockH, y: botY))
+                }
+                hatch.stroke(hLine, with: .color(.black.opacity(0.18)), lineWidth: 1.0)
+            }
+        }
+        context.stroke(blockPath, with: .color(.black.opacity(0.55)), lineWidth: 1.4)
+
+        // Workpiece label
+        let title = workpiece.isMystery ? "MYSTERY BLIND HOLE / STEP" : workpiece.name.uppercased()
+        let titleText = Text(title)
+            .font(.system(size: 9.8, weight: .bold, design: .rounded))
+            .foregroundStyle(workpiece.material == .ceramic || workpiece.material == .anodizedAluminum ? Color.white.opacity(0.88) : Color.black.opacity(0.65))
+        context.draw(titleText, at: CGPoint(x: (blockLeftX + depthBaseFaceX) * 0.5, y: topY + 24))
+
+        // Floor contact glow vs remaining clearance guide
+        let isContact = abs(rodTipX - floorX) < 1.3
+        if isContact {
+            let contact = Path { p in
+                p.move(to: CGPoint(x: floorX, y: axisY - 15))
+                p.addLine(to: CGPoint(x: floorX, y: axisY + 15))
+            }
+            context.stroke(contact, with: .color(Color.orange), lineWidth: 3.0)
+        } else if rodTipX > floorX + 2 {
+            let gapLine = Path { p in
+                p.move(to: CGPoint(x: floorX + 2, y: axisY))
+                p.addLine(to: CGPoint(x: rodTipX - 2, y: axisY))
+            }
+            context.stroke(gapLine, with: .color(Color.blue.opacity(0.50)), style: StrokeStyle(lineWidth: 1.4, dash: [4, 3]))
+        }
+    }
+
+    private func drawDepthRod(
+        in context: inout GraphicsContext,
+        axisY: CGFloat,
+        rodTipX: CGFloat,
+        contactPulse: Bool
+    ) {
+        // Slim hardened stainless steel depth rod (4 mm / 0.157" diameter look) extending LEFT from the ground base
+        let rodHalfH: CGFloat = 5.5
+        let rodWidth = max(4, (depthBaseFaceX + 16) - rodTipX)
+        let rodRect = CGRect(x: rodTipX, y: axisY - rodHalfH, width: rodWidth, height: rodHalfH * 2)
+        fillCylinderMetal(in: &context, rect: rodRect, cornerRadius: 1, shiny: true)
+
+        // Hardened flat/lapped carbide measuring tip on the left end of the depth rod
+        let tipRect = CGRect(x: rodTipX, y: axisY - rodHalfH, width: 4.5, height: rodHalfH * 2)
+        context.fill(Path(tipRect), with: .color(Color(red: 0.24, green: 0.26, blue: 0.30)))
+        context.stroke(
+            Path(rodRect),
+            with: .color(contactPulse ? Color.orange : Color.black.opacity(0.42)),
+            lineWidth: contactPulse ? 1.8 : 0.9
+        )
+    }
+
+    private func drawDepthBase(
+        in context: inout GraphicsContext,
+        axisY: CGFloat,
+        spec: MicrometerSpec
+    ) {
+        // Precision-ground hardened steel T-base resting against the workpiece reference surface
+        let baseW: CGFloat = 38
+        let baseH: CGFloat = 248
+        let baseRect = CGRect(x: depthBaseFaceX, y: axisY - baseH * 0.5, width: baseW, height: baseH)
+
+        context.drawLayer { layer in
+            layer.addFilter(.shadow(color: .black.opacity(0.30), radius: 6, x: 2, y: 3))
+            let p = Path(roundedRect: baseRect, cornerRadius: 4)
+            layer.fill(
+                p,
+                with: .linearGradient(
+                    Gradient(colors: [
+                        Color(red: 0.68, green: 0.71, blue: 0.75),
+                        Color(red: 0.92, green: 0.94, blue: 0.96),
+                        Color(red: 0.76, green: 0.79, blue: 0.83),
+                        Color(red: 0.54, green: 0.57, blue: 0.62)
+                    ]),
+                    startPoint: CGPoint(x: baseRect.minX, y: baseRect.minY),
+                    endPoint: CGPoint(x: baseRect.maxX, y: baseRect.minY)
+                )
+            )
+        }
+        context.stroke(Path(roundedRect: baseRect, cornerRadius: 4), with: .color(.black.opacity(0.50)), lineWidth: 1.2)
+
+        // Lapped reference face highlight strip along the left edge of the base
+        let faceStrip = CGRect(x: depthBaseFaceX, y: baseRect.minY + 3, width: 4, height: baseH - 6)
+        context.fill(Path(faceStrip), with: .color(Color.white.opacity(0.65)))
+
+        // Enamel range nameplate on upper/lower wing of the base
+        let plateColors: [Color] = spec.system == .metric
+            ? [Color(red: 0.20, green: 0.33, blue: 0.43), Color(red: 0.12, green: 0.21, blue: 0.29)]
+            : [Color(red: 0.24, green: 0.26, blue: 0.34), Color(red: 0.15, green: 0.16, blue: 0.22)]
+        let topWing = CGRect(x: depthBaseFaceX + 6, y: baseRect.minY + 12, width: 26, height: 74)
+        let botWing = CGRect(x: depthBaseFaceX + 6, y: baseRect.maxY - 86, width: 26, height: 74)
+        for wing in [topWing, botWing] {
+            let wp = Path(roundedRect: wing, cornerRadius: 3)
+            context.fill(
+                wp,
+                with: .linearGradient(
+                    Gradient(colors: plateColors),
+                    startPoint: CGPoint(x: wing.minX, y: wing.minY),
+                    endPoint: CGPoint(x: wing.maxX, y: wing.maxY)
+                )
+            )
+            context.stroke(wp, with: .color(.white.opacity(0.20)), lineWidth: 0.8)
+        }
+
+        // Vertical stamped labels on the T-base wings
+        context.drawLayer { l in
+            l.translateBy(x: topWing.midX, y: topWing.midY)
+            l.rotate(by: .degrees(-90))
+            let t = Text(spec.rangeBadge)
+                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.92))
+            l.draw(t, at: .zero)
+        }
+        context.drawLayer { l in
+            l.translateBy(x: botWing.midX, y: botWing.midY)
+            l.rotate(by: .degrees(-90))
+            let t = Text(spec.resolutionBadge)
+                .font(.system(size: 8.8, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color(red: 0.76, green: 0.89, blue: 1.0))
+            l.draw(t, at: .zero)
+        }
+
+        // Boss collar connecting base to lock nut
+        let boss = CGRect(x: depthBaseFaceX + baseW, y: axisY - 26, width: 22, height: 52)
+        fillCylinderMetal(in: &context, rect: boss, cornerRadius: 2)
+        context.stroke(Path(boss), with: .color(.black.opacity(0.35)), lineWidth: 0.9)
+    }
+
+    private func drawDepthDimensionGuide(
+        in context: inout GraphicsContext,
+        axisY: CGFloat,
+        rodTipX: CGFloat,
+        spec: MicrometerSpec
+    ) {
+        let guideY = axisY + 140
+        let leftX = min(rodTipX, depthBaseFaceX - 18)
+
+        let w1 = Path { p in
+            p.move(to: CGPoint(x: rodTipX, y: axisY + 12))
+            p.addLine(to: CGPoint(x: rodTipX, y: guideY + 6))
+        }
+        let w2 = Path { p in
+            p.move(to: CGPoint(x: depthBaseFaceX, y: axisY + 126))
+            p.addLine(to: CGPoint(x: depthBaseFaceX, y: guideY + 6))
+        }
+        context.stroke(w1, with: .color(.secondary.opacity(0.38)), style: StrokeStyle(lineWidth: 1.0, dash: [3, 3]))
+        context.stroke(w2, with: .color(.secondary.opacity(0.38)), style: StrokeStyle(lineWidth: 1.0, dash: [3, 3]))
+
+        if depthBaseFaceX - rodTipX > 14 {
+            let arrow = Path { p in
+                p.move(to: CGPoint(x: rodTipX + 2, y: guideY))
+                p.addLine(to: CGPoint(x: depthBaseFaceX - 2, y: guideY))
+                p.move(to: CGPoint(x: rodTipX + 8, y: guideY - 4))
+                p.addLine(to: CGPoint(x: rodTipX + 1, y: guideY))
+                p.addLine(to: CGPoint(x: rodTipX + 8, y: guideY + 4))
+                p.move(to: CGPoint(x: depthBaseFaceX - 8, y: guideY - 4))
+                p.addLine(to: CGPoint(x: depthBaseFaceX - 1, y: guideY))
+                p.addLine(to: CGPoint(x: depthBaseFaceX - 8, y: guideY + 4))
+            }
+            context.stroke(arrow, with: .color(.secondary.opacity(0.7)), lineWidth: 1.2)
+        }
+
+        let rodText = "ROD #\(spec.extensionRod.index + 1) (\(spec.rangeBadge))"
+        let labelStr = viewModel.effectiveReadoutHidden
+            ? "DEPTH • REVERSED SCALE • \(rodText)"
+            : "DEPTH: \(viewModel.breakdown.formattedTotal)  •  \(rodText)"
+        let lbl = Text(labelStr)
+            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.secondary)
+        context.draw(lbl, at: CGPoint(x: max(185, (leftX + depthBaseFaceX) * 0.5), y: guideY + 16))
+    }
+
     // MARK: - Drawing: Outside C-Frame
 
     private func drawCFrame(in context: inout GraphicsContext, axisY: CGFloat, spec: MicrometerSpec) {
@@ -884,13 +1165,13 @@ struct MicrometerCanvasView: View {
 
             switch (spec.system, spec.scaleType) {
             case (.metric, .standard):
-                drawMetricStandardSleeveTicks(in: &clipped, datumY: datumY)
+                drawMetricStandardSleeveTicks(in: &clipped, datumY: datumY, reversed: spec.isReversedSleeveScale)
             case (.metric, .vernier):
-                drawMetricVernierSleeveTicks(in: &clipped, datumY: datumY)
+                drawMetricVernierSleeveTicks(in: &clipped, datumY: datumY, reversed: spec.isReversedSleeveScale)
             case (.imperial, .standard):
-                drawImperialStandardSleeveTicks(in: &clipped, datumY: datumY)
+                drawImperialStandardSleeveTicks(in: &clipped, datumY: datumY, reversed: spec.isReversedSleeveScale)
             case (.imperial, .vernier):
-                drawImperialVernierSleeveTicks(in: &clipped, datumY: datumY)
+                drawImperialVernierSleeveTicks(in: &clipped, datumY: datumY, reversed: spec.isReversedSleeveScale)
             }
 
             if spec.scaleType == .vernier {
@@ -905,10 +1186,12 @@ struct MicrometerCanvasView: View {
         }
     }
 
-    private func drawMetricStandardSleeveTicks(in context: inout GraphicsContext, datumY: CGFloat) {
+    private func drawMetricStandardSleeveTicks(in context: inout GraphicsContext, datumY: CGFloat, reversed: Bool) {
         let pxPerMm = maxTravelPx / 25.0
         for mm in 0...25 {
-            let x = scaleStartX + CGFloat(mm) * pxPerMm
+            let x = reversed
+                ? (scaleStartX + CGFloat(25 - mm) * pxPerMm)
+                : (scaleStartX + CGFloat(mm) * pxPerMm)
             let isFive = mm % 5 == 0
             let h: CGFloat = isFive ? 17 : 11
             let tick = Path { p in
@@ -925,7 +1208,7 @@ struct MicrometerCanvasView: View {
             }
 
             if mm < 25 {
-                let hx = x + pxPerMm * 0.5
+                let hx = reversed ? (x - pxPerMm * 0.5) : (x + pxPerMm * 0.5)
                 let halfTick = Path { p in
                     p.move(to: CGPoint(x: hx, y: datumY))
                     p.addLine(to: CGPoint(x: hx, y: datumY + 11))
@@ -935,10 +1218,12 @@ struct MicrometerCanvasView: View {
         }
     }
 
-    private func drawMetricVernierSleeveTicks(in context: inout GraphicsContext, datumY: CGFloat) {
+    private func drawMetricVernierSleeveTicks(in context: inout GraphicsContext, datumY: CGFloat, reversed: Bool) {
         let pxPerMm = maxTravelPx / 25.0
         for mm in 0...25 {
-            let x = scaleStartX + CGFloat(mm) * pxPerMm
+            let x = reversed
+                ? (scaleStartX + CGFloat(25 - mm) * pxPerMm)
+                : (scaleStartX + CGFloat(mm) * pxPerMm)
             let isFive = mm % 5 == 0
             let h: CGFloat = isFive ? 11.5 : 8.5
             let tick = Path { p in
@@ -955,7 +1240,7 @@ struct MicrometerCanvasView: View {
             }
 
             if mm < 25 {
-                let hx = x + pxPerMm * 0.5
+                let hx = reversed ? (x - pxPerMm * 0.5) : (x + pxPerMm * 0.5)
                 let halfTick = Path { p in
                     p.move(to: CGPoint(x: hx, y: datumY))
                     p.addLine(to: CGPoint(x: hx, y: datumY + 5.5))
@@ -965,10 +1250,12 @@ struct MicrometerCanvasView: View {
         }
     }
 
-    private func drawImperialStandardSleeveTicks(in context: inout GraphicsContext, datumY: CGFloat) {
+    private func drawImperialStandardSleeveTicks(in context: inout GraphicsContext, datumY: CGFloat, reversed: Bool) {
         let pxPerQuarter = maxTravelPx / 40.0
         for i in 0...40 {
-            let x = scaleStartX + CGFloat(i) * pxPerQuarter
+            let x = reversed
+                ? (scaleStartX + CGFloat(40 - i) * pxPerQuarter)
+                : (scaleStartX + CGFloat(i) * pxPerQuarter)
             let mod4 = i % 4
             let isMajor = mod4 == 0
             let isMid = mod4 == 2
@@ -989,10 +1276,12 @@ struct MicrometerCanvasView: View {
         }
     }
 
-    private func drawImperialVernierSleeveTicks(in context: inout GraphicsContext, datumY: CGFloat) {
+    private func drawImperialVernierSleeveTicks(in context: inout GraphicsContext, datumY: CGFloat, reversed: Bool) {
         let pxPerQuarter = maxTravelPx / 40.0
         for i in 0...40 {
-            let x = scaleStartX + CGFloat(i) * pxPerQuarter
+            let x = reversed
+                ? (scaleStartX + CGFloat(40 - i) * pxPerQuarter)
+                : (scaleStartX + CGFloat(i) * pxPerQuarter)
             let mod4 = i % 4
             let isMajor = mod4 == 0
             let isMid = mod4 == 2

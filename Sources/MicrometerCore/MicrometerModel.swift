@@ -3,6 +3,7 @@ import Foundation
 public enum MicrometerType: String, CaseIterable, Identifiable, Sendable {
     case outside
     case inside
+    case depth
 
     public var id: String { rawValue }
 
@@ -10,6 +11,7 @@ public enum MicrometerType: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .outside: return "Outside"
         case .inside: return "Inside"
+        case .depth: return "Depth"
         }
     }
 }
@@ -56,27 +58,38 @@ public enum ScaleType: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Interchangeable extension rod option for tubular inside micrometers.
-/// `rodIndex == 0` is the bare micrometer head (25–50 mm or 1–2").
-/// Each increment adds 25 mm (metric) or 1.000" (imperial).
+/// Interchangeable rod option for Tubular Inside Micrometers (indices 0...4 -> 25–150 mm / 1–6")
+/// and Depth Micrometers (indices 0...5 -> 0–150 mm / 0–6").
 public struct ExtensionRod: Identifiable, Hashable, Sendable {
     public let index: Int
 
     public var id: Int { index }
 
     public init(index: Int) {
-        self.index = max(0, min(index, 4))
+        self.index = max(0, min(index, 5))
     }
 
     public static let allOptions: [ExtensionRod] = (0...4).map(ExtensionRod.init)
+    public static let depthOptions: [ExtensionRod] = (0...5).map(ExtensionRod.init)
 
-    /// Total base offset in raw units (head minimum length + extension rod length).
-    /// - Metric: Head = 25 mm (25,000 raw), each rod adds 25 mm -> 25, 50, 75, 100, 125 mm
-    /// - Imperial: Head = 1" (10,000 raw), each rod adds 1" -> 1, 2, 3, 4, 5 in
-    public func baseOffsetRawUnits(for system: MeasurementSystem) -> Int {
-        switch system {
-        case .metric: return (index + 1) * 25_000
-        case .imperial: return (index + 1) * 10_000
+    public static func options(for kind: MicrometerType) -> [ExtensionRod] {
+        switch kind {
+        case .outside: return [ExtensionRod(index: 0)]
+        case .inside: return allOptions
+        case .depth: return depthOptions
+        }
+    }
+
+    /// Total base offset in raw units for the given micrometer type & measurement system:
+    /// - Outside: 0
+    /// - Inside: (index + 1) * 25 mm (25, 50, 75, 100, 125 mm) or (index + 1) * 1" (1, 2, 3, 4, 5")
+    /// - Depth: index * 25 mm (0, 25, 50, 75, 100, 125 mm) or index * 1" (0, 1, 2, 3, 4, 5")
+    public func baseOffsetRawUnits(for system: MeasurementSystem, kind: MicrometerType = .inside) -> Int {
+        let span = system == .metric ? 25_000 : 10_000
+        switch kind {
+        case .outside: return 0
+        case .inside: return (min(index, 4) + 1) * span
+        case .depth: return min(index, 5) * span
         }
     }
 
@@ -88,36 +101,51 @@ public struct ExtensionRod: Identifiable, Hashable, Sendable {
         }
     }
 
-    public func rangeLabel(for system: MeasurementSystem) -> String {
-        switch system {
-        case .metric:
-            let start = (index + 1) * 25
-            let end = start + 25
-            return "\(start)–\(end) mm"
-        case .imperial:
-            let start = index + 1
-            let end = start + 1
-            return "\(start)–\(end)\""
+    public func rangeLabel(for system: MeasurementSystem, kind: MicrometerType = .inside) -> String {
+        switch (kind, system) {
+        case (.outside, .metric):
+            return "0–25 mm"
+        case (.outside, .imperial):
+            return "0–1\""
+        case (.inside, .metric):
+            let start = (min(index, 4) + 1) * 25
+            return "\(start)–\(start + 25) mm"
+        case (.inside, .imperial):
+            let start = min(index, 4) + 1
+            return "\(start)–\(start + 1)\""
+        case (.depth, .metric):
+            let start = min(index, 5) * 25
+            return "\(start)–\(start + 25) mm"
+        case (.depth, .imperial):
+            let start = min(index, 5)
+            return "\(start)–\(start + 1)\""
         }
     }
 
-    public func rodName(for system: MeasurementSystem) -> String {
-        if index == 0 {
-            return "Head Only (\(rangeLabel(for: system)))"
-        }
-        switch system {
-        case .metric:
-            return "+\(index * 25) mm Rod (\(rangeLabel(for: system)))"
-        case .imperial:
-            return "+\(index)\" Rod (\(rangeLabel(for: system)))"
+    public func rodName(for system: MeasurementSystem, kind: MicrometerType = .inside) -> String {
+        let range = rangeLabel(for: system, kind: kind)
+        switch kind {
+        case .outside:
+            return range
+        case .inside:
+            if index == 0 {
+                return "Head Only (\(range))"
+            }
+            return system == .metric ? "+\(index * 25) mm Rod (\(range))" : "+\(index)\" Rod (\(range))"
+        case .depth:
+            return "Rod #\(index + 1) (\(range))"
         }
     }
 
-    public func shortStamp(for system: MeasurementSystem) -> String {
-        if index == 0 { return "HEAD" }
-        switch system {
-        case .metric: return "+\(index * 25) mm"
-        case .imperial: return "+\(index)\""
+    public func shortStamp(for system: MeasurementSystem, kind: MicrometerType = .inside) -> String {
+        switch kind {
+        case .outside:
+            return ""
+        case .inside:
+            if index == 0 { return "HEAD" }
+            return system == .metric ? "+\(index * 25) mm" : "+\(index)\""
+        case .depth:
+            return rangeLabel(for: system, kind: .depth)
         }
     }
 }
@@ -137,7 +165,8 @@ public struct MicrometerSpec: Equatable, Sendable {
         self.kind = kind
         self.system = system
         self.scaleType = scaleType
-        self.extensionRod = extensionRod
+        let maxIdx = kind == .depth ? 5 : (kind == .inside ? 4 : 0)
+        self.extensionRod = ExtensionRod(index: min(extensionRod.index, maxIdx))
     }
 
     /// Travel range of the micrometer screw head in raw units:
@@ -152,12 +181,16 @@ public struct MicrometerSpec: Equatable, Sendable {
 
     /// Base offset added to the head reading:
     /// - Outside: 0
-    /// - Inside: head minimum length + extension rod length (e.g., 25–125 mm or 1–5 in)
+    /// - Inside: head minimum length + extension rod length (25–125 mm or 1–5 in)
+    /// - Depth: interchangeable rod base offset (0–125 mm or 0–5 in)
     public var baseOffsetRawUnits: Int {
-        switch kind {
-        case .outside: return 0
-        case .inside: return extensionRod.baseOffsetRawUnits(for: system)
-        }
+        extensionRod.baseOffsetRawUnits(for: system, kind: kind)
+    }
+
+    /// Depth micrometers use a reversed sleeve scale where numbers increase toward the base
+    /// and the thimble covers the graduations as depth increases.
+    public var isReversedSleeveScale: Bool {
+        kind == .depth
     }
 
     /// Minimum total measurable dimension in raw units.
@@ -167,8 +200,6 @@ public struct MicrometerSpec: Equatable, Sendable {
     public var maxTotalRawUnits: Int { baseOffsetRawUnits + maxRawUnits }
 
     /// Finest raw-unit step supported by this instrument.
-    /// Standard: 10 raw units (0.01 mm or 0.001 in)
-    /// Vernier: 1 raw unit (0.001 mm or 0.0001 in)
     public var stepRawUnits: Int {
         switch scaleType {
         case .standard: return 10
@@ -187,8 +218,6 @@ public struct MicrometerSpec: Equatable, Sendable {
     }
 
     /// Number of graduation divisions around the thimble circumference.
-    /// - Metric: 50 divisions (0.01 mm each)
-    /// - Imperial: 25 divisions (0.001 in each)
     public var thimbleDivisionCount: Int {
         switch system {
         case .metric: return 50
@@ -211,15 +240,7 @@ public struct MicrometerSpec: Equatable, Sendable {
 
     /// Range engraving text shown on the instrument body.
     public var rangeBadge: String {
-        switch kind {
-        case .outside:
-            switch system {
-            case .metric: return "0–25 mm"
-            case .imperial: return "0–1\""
-            }
-        case .inside:
-            return extensionRod.rangeLabel(for: system)
-        }
+        extensionRod.rangeLabel(for: system, kind: kind)
     }
 
     /// Resolution engraving text shown on the instrument body.
@@ -236,7 +257,7 @@ public struct MicrometerSpec: Equatable, Sendable {
     public var instrumentTitle: String {
         let sys = system.shortName
         let scale = scaleType == .vernier ? "Vernier " : ""
-        let kindStr = kind == .outside ? "Outside" : "Inside"
+        let kindStr = kind.displayName
         return "\(sys) \(scale)\(kindStr) Micrometer (\(rangeBadge))"
     }
 
@@ -250,12 +271,10 @@ public struct MicrometerSpec: Equatable, Sendable {
         return min(max(snapped, 0), maxRawUnits)
     }
 
-    /// Converts head travel raw units into total measurement raw units (adding base + rod for inside micrometers).
     public func totalRawUnits(fromHeadRawUnits headRawUnits: Int) -> Int {
         baseOffsetRawUnits + clampAndSnap(headRawUnits)
     }
 
-    /// Converts a total dimension raw unit value into head travel raw units, clamped to `[0, maxRawUnits]`.
     public func headRawUnits(fromTotalRawUnits totalRawUnits: Int) -> Int {
         clampAndSnap(totalRawUnits - baseOffsetRawUnits)
     }
@@ -293,7 +312,6 @@ public struct MicrometerSpec: Equatable, Sendable {
         inches(fromTotalRawUnits: totalRawUnits(fromHeadRawUnits: headRawUnits))
     }
 
-    /// Converts a physical length in millimeters into total raw units (unclamped to head range, snapped to resolution).
     public func totalRawUnits(fromMillimeters mm: Double) -> Int {
         let raw: Int
         switch system {
@@ -306,12 +324,10 @@ public struct MicrometerSpec: Equatable, Sendable {
         return max(0, Int((Double(raw) / Double(stepRawUnits)).rounded()) * stepRawUnits)
     }
 
-    /// Converts a physical length in millimeters into clamped head-travel raw units.
     public func rawUnits(fromMillimeters mm: Double) -> Int {
         headRawUnits(fromTotalRawUnits: totalRawUnits(fromMillimeters: mm))
     }
 
-    /// Converts a user-entered system value (mm or in) into head-travel raw units.
     public func rawUnits(fromSystemValue value: Double) -> Int {
         let totalRaw: Int
         switch system {
@@ -323,8 +339,12 @@ public struct MicrometerSpec: Equatable, Sendable {
         return headRawUnits(fromTotalRawUnits: totalRaw)
     }
 
-    /// Selects the best extension rod for an inside micrometer to measure a given millimeter diameter.
-    public static func bestExtensionRod(forMillimeters mm: Double, system: MeasurementSystem) -> ExtensionRod {
+    /// Selects the best rod for an inside (`25–150 mm` / `1–6"`) or depth (`0–150 mm` / `0–6"`) micrometer.
+    public static func bestExtensionRod(
+        forMillimeters mm: Double,
+        system: MeasurementSystem,
+        kind: MicrometerType = .inside
+    ) -> ExtensionRod {
         let totalRaw: Int
         let span: Int
         switch system {
@@ -335,13 +355,23 @@ public struct MicrometerSpec: Equatable, Sendable {
             totalRaw = Int(((mm / 25.4) * 10_000.0).rounded())
             span = 10_000
         }
-        // Range for rod i is [(i+1)*span, (i+2)*span].
-        let idx = max(0, min(4, (totalRaw - span) / span))
-        // If exactly at upper boundary of previous rod (e.g. 50.000 mm -> rod 0 covers 25..50), keep previous rod if valid
-        if idx > 0 && totalRaw == (idx + 1) * span {
-            return ExtensionRod(index: idx - 1)
+
+        switch kind {
+        case .outside:
+            return ExtensionRod(index: 0)
+        case .inside:
+            let idx = max(0, min(4, (totalRaw - span) / span))
+            if idx > 0 && totalRaw == (idx + 1) * span {
+                return ExtensionRod(index: idx - 1)
+            }
+            return ExtensionRod(index: idx)
+        case .depth:
+            let idx = max(0, min(5, totalRaw / span))
+            if idx > 0 && totalRaw == idx * span {
+                return ExtensionRod(index: idx - 1)
+            }
+            return ExtensionRod(index: idx)
         }
-        return ExtensionRod(index: idx)
     }
 
     public func formatTotal(totalRawUnits: Int, includeUnit: Bool = true) -> String {
@@ -402,40 +432,23 @@ public struct ReadingBreakdown: Equatable, Sendable {
     /// Total reading in raw units (`baseOffsetRawUnits + rawUnits`).
     public let totalRawUnits: Int
 
-    /// Sleeve major division count:
-    /// - Metric: whole millimeters (0...25)
-    /// - Imperial: 0.100" marks (0...10)
     public let sleeveMajorCount: Int
-
-    /// Sleeve minor subdivision count after major mark:
-    /// - Metric: 0 or 1 (representing 0.0 or 0.5 mm)
-    /// - Imperial: 0, 1, 2, or 3 (representing 0.000", 0.025", 0.050", 0.075")
     public let sleeveMinorCount: Int
-
-    /// Integer thimble graduation division at or just below the datum line:
-    /// - Metric: 0...49
-    /// - Imperial: 0...24
     public let thimbleDivision: Int
-
-    /// Vernier alignment digit (0...9). Always 0 in standard mode.
     public let vernierDivision: Int
 
-    /// Continuous thimble position in graduation divisions (0.0 ..< thimbleDivisionCount).
     public var exactThimblePosition: Double {
         Double(thimbleDivision) + Double(vernierDivision) / 10.0
     }
 
-    /// Which thimble mark aligns exactly with vernier line `vernierDivision`.
     public var coincidingThimbleMark: Int {
         (thimbleDivision + vernierDivision) % spec.thimbleDivisionCount
     }
 
-    /// Fractional head travel from 0.0 to 1.0.
     public var normalizedOpening: Double {
         Double(rawUnits) / Double(spec.maxRawUnits)
     }
 
-    /// Total revolution count (continuous), useful for animating knurling rotation.
     public var totalRevolutions: Double {
         Double(rawUnits) / Double(spec.rawUnitsPerRevolution)
     }
@@ -455,7 +468,6 @@ public struct ReadingBreakdown: Equatable, Sendable {
         let places = spec.decimalPlaces
         var items: [ReadingComponent] = []
 
-        // For inside micrometers, include Base Head + Extension Rod offset first!
         if spec.kind == .inside {
             let offsetVal = spec.value(fromTotalRawUnits: spec.baseOffsetRawUnits)
             let unit = spec.system == .metric ? " mm" : "\""
@@ -464,7 +476,7 @@ public struct ReadingBreakdown: Equatable, Sendable {
                 rodDetail = "Micrometer head minimum"
             } else {
                 let headMin = spec.system == .metric ? "25 mm" : "1\""
-                rodDetail = "Head (\(headMin)) \(spec.extensionRod.shortStamp(for: spec.system)) rod"
+                rodDetail = "Head (\(headMin)) \(spec.extensionRod.shortStamp(for: spec.system, kind: .inside)) rod"
             }
             items.append(
                 ReadingComponent(
@@ -475,7 +487,22 @@ public struct ReadingBreakdown: Equatable, Sendable {
                     accent: .baseOffset
                 )
             )
+        } else if spec.kind == .depth {
+            let offsetVal = spec.value(fromTotalRawUnits: spec.baseOffsetRawUnits)
+            let unit = spec.system == .metric ? " mm" : "\""
+            let rodDetail = "Rod #\(spec.extensionRod.index + 1) (\(spec.rangeBadge))"
+            items.append(
+                ReadingComponent(
+                    id: "base",
+                    title: "Depth Rod Offset",
+                    detail: rodDetail,
+                    formattedValue: String(format: "%.\(places)f\(unit)", offsetVal),
+                    accent: .baseOffset
+                )
+            )
         }
+
+        let coveredHint = spec.kind == .depth ? " covered" : ""
 
         switch spec.system {
         case .metric:
@@ -494,15 +521,17 @@ public struct ReadingBreakdown: Equatable, Sendable {
             items.append(contentsOf: [
                 ReadingComponent(
                     id: "major",
-                    title: "Sleeve Main (1 mm)",
-                    detail: "\(wholeMm) × 1.0 mm",
+                    title: spec.kind == .depth ? "Sleeve Covered (1 mm)" : "Sleeve Main (1 mm)",
+                    detail: "\(wholeMm) × 1.0 mm\(coveredHint)",
                     formattedValue: String(format: "%.\(places)f mm", Double(wholeMm)),
                     accent: .sleeveMajor
                 ),
                 ReadingComponent(
                     id: "minor",
                     title: "Sleeve Half (0.5 mm)",
-                    detail: halfMm == 1 ? "Visible (+0.5 mm)" : "Not visible",
+                    detail: halfMm == 1
+                        ? (spec.kind == .depth ? "Covered (+0.5 mm)" : "Visible (+0.5 mm)")
+                        : (spec.kind == .depth ? "Still exposed" : "Not visible"),
                     formattedValue: String(format: "%.\(places)f mm", Double(halfMm) * 0.5),
                     accent: .sleeveMinor
                 ),
@@ -543,15 +572,15 @@ public struct ReadingBreakdown: Equatable, Sendable {
             items.append(contentsOf: [
                 ReadingComponent(
                     id: "major",
-                    title: "Sleeve Major (0.100\")",
-                    detail: "\(majorTenths) × 0.100\"",
+                    title: spec.kind == .depth ? "Sleeve Covered (0.100\")" : "Sleeve Major (0.100\")",
+                    detail: "\(majorTenths) × 0.100\"\(coveredHint)",
                     formattedValue: String(format: "%.\(places)f\"", Double(majorTenths) * 0.1),
                     accent: .sleeveMajor
                 ),
                 ReadingComponent(
                     id: "minor",
                     title: "Sleeve Sub (0.025\")",
-                    detail: "\(minorQuarters) × 0.025\"",
+                    detail: "\(minorQuarters) × 0.025\"\(coveredHint)",
                     formattedValue: String(format: "%.\(places)f\"", Double(minorQuarters) * 0.025),
                     accent: .sleeveMinor
                 ),
@@ -583,14 +612,10 @@ public struct ReadingBreakdown: Equatable, Sendable {
         self.formattedSecondary = spec.formatSecondary(rawUnits: validRaw)
     }
 
-    /// Exact vertical offset (in thimble-division units above datum line) of vernier line `n` (0...10).
-    /// 10 vernier divisions span 9 thimble divisions => 0.9 thimble divisions per vernier line.
     public static func vernierLineOffset(line n: Int) -> Double {
         Double(n) * 0.9
     }
 
-    /// Signed shortest distance (in thimble-division units) from datum line to thimble mark `mark`.
-    /// Positive means above the datum line, negative means below.
     public func thimbleMarkOffset(mark: Int) -> Double {
         let count = Double(spec.thimbleDivisionCount)
         var delta = Double(mark) - exactThimblePosition
@@ -650,12 +675,22 @@ public struct Workpiece: Identifiable, Equatable, Sendable {
         Workpiece(id: "bore-136", name: "136.842 mm Engine Liner Bore", thicknessMm: 136.842, material: .copper, kind: .inside)
     ]
 
+    public static let depthPresets: [Workpiece] = [
+        Workpiece(id: "step-12", name: "12.500 mm Precision Step Block", thicknessMm: 12.500, material: .ceramic, kind: .depth),
+        Workpiece(id: "cbore-18", name: "18.742 mm Blind Counterbore", thicknessMm: 18.742, material: .steel, kind: .depth),
+        Workpiece(id: "slot-34", name: "1-3/8\" Machined Keyway Slot", thicknessMm: 34.925, material: .steel, kind: .depth),
+        Workpiece(id: "pocket-63", name: "2.5\" Mold Cavity Pocket", thicknessMm: 63.500, material: .brass, kind: .depth),
+        Workpiece(id: "manifold-88", name: "3.5\" Valve Manifold Bore", thicknessMm: 88.900, material: .anodizedAluminum, kind: .depth),
+        Workpiece(id: "blind-118", name: "118.435 mm Deep Blind Hole", thicknessMm: 118.435, material: .copper, kind: .depth)
+    ]
+
     public static var presets: [Workpiece] { outsidePresets }
 
     public static func presets(for kind: MicrometerType) -> [Workpiece] {
         switch kind {
         case .outside: return outsidePresets
         case .inside: return insidePresets
+        case .depth: return depthPresets
         }
     }
 
@@ -665,9 +700,15 @@ public struct Workpiece: Identifiable, Equatable, Sendable {
         let headRaw = spec.clampAndSnap(Int.random(in: minHead...maxHead))
         let mm = spec.millimeters(fromRawUnits: headRaw)
         let materials: [WorkpieceMaterial] = [.steel, .brass, .copper, .anodizedAluminum]
+        let name: String
+        switch spec.kind {
+        case .outside: name = "Mystery Machined Part"
+        case .inside: name = "Mystery Machined Bore"
+        case .depth: name = "Mystery Blind Hole / Step"
+        }
         return Workpiece(
             id: "mystery-\(UUID().uuidString.prefix(6))",
-            name: spec.kind == .outside ? "Mystery Machined Part" : "Mystery Machined Bore",
+            name: name,
             thicknessMm: mm,
             material: materials.randomElement() ?? .steel,
             kind: spec.kind,
@@ -685,9 +726,7 @@ public enum PracticeModeKind: String, CaseIterable, Identifiable, Sendable {
 
 public struct QuizEvaluation: Equatable, Sendable {
     public let isCorrect: Bool
-    /// Expected head-travel raw units.
     public let expectedRawUnits: Int
-    /// User's entered total raw units (nil if invalid number).
     public let userRawUnits: Int?
     public let errorRawUnits: Int?
     public let message: String

@@ -74,4 +74,30 @@ test('Quiz evaluation for outside and inside readings', () => {
   assert.equal(evaluateQuiz('bad', 12347, insideMetric).userRawUnits, null);
 });
 
+test('Depth Metric & Imperial rods, reversed scale, and quiz evaluation', () => {
+  const dm0 = new MicrometerSpec({ kind: 'depth', system: 'metric', scaleType: 'vernier', rodIndex: 0 });
+  assert.equal(dm0.isReversedSleeveScale, true);
+  assert.equal(dm0.rangeBadge, '0–25 mm');
+  assert.equal(computeBreakdown(dm0, 4990).formattedTotal, '4.990 mm');
+
+  const dm2 = new MicrometerSpec({ kind: 'depth', system: 'metric', scaleType: 'vernier', rodIndex: 2 });
+  assert.equal(dm2.rangeBadge, '50–75 mm');
+  const db = computeBreakdown(dm2, 13507);
+  assert.equal(db.formattedTotal, '63.507 mm');
+  assert.equal(db.components[0].accent, 'baseOffset');
+
+  const di1 = new MicrometerSpec({ kind: 'depth', system: 'imperial', scaleType: 'vernier', rodIndex: 1 });
+  assert.equal(di1.rangeBadge, '1–2"');
+  assert.equal(computeBreakdown(di1, 3749).formattedTotal, '1.3749"');
+
+  assert.equal(MicrometerSpec.bestExtensionRodIndex(12.5, 'metric', 'depth'), 0);
+  assert.equal(MicrometerSpec.bestExtensionRodIndex(25.0, 'metric', 'depth'), 0);
+  assert.equal(MicrometerSpec.bestExtensionRodIndex(34.925, 'metric', 'depth'), 1);
+  assert.equal(MicrometerSpec.bestExtensionRodIndex(118.435, 'metric', 'depth'), 4);
+  assert.equal(MicrometerSpec.bestExtensionRodIndex(88.9, 'imperial', 'depth'), 3);
+
+  assert.equal(evaluateQuiz('63.507 mm', 13507, dm2).isCorrect, true);
+  assert.equal(evaluateQuiz('13.507', 13507, dm2).errorRawUnits, -50000);
+});
+
 console.log('All JS metrology tests passed!');

@@ -40,6 +40,7 @@ function createWindow() {
       submenu: [
         { label: 'Outside Micrometer', accelerator: 'CmdOrCtrl+O', click: () => run("window.MicrometerAppAPI.setKind('outside')") },
         { label: 'Inside Micrometer', accelerator: 'CmdOrCtrl+I', click: () => run("window.MicrometerAppAPI.setKind('inside')") },
+        { label: 'Depth Micrometer', accelerator: 'CmdOrCtrl+D', click: () => run("window.MicrometerAppAPI.setKind('depth')") },
         { type: 'separator' },
         { label: 'Metric Standard (0.01 mm)', accelerator: 'CmdOrCtrl+1', click: () => run("window.MicrometerAppAPI.setSystem('metric'); window.MicrometerAppAPI.setScaleType('standard')") },
         { label: 'Metric Vernier (0.001 mm)', accelerator: 'CmdOrCtrl+2', click: () => run("window.MicrometerAppAPI.setSystem('metric'); window.MicrometerAppAPI.setScaleType('vernier')") },

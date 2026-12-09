@@ -153,6 +153,14 @@ struct OpticalLoupeView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3.5)
                             .background(Color.indigo.opacity(0.85), in: Capsule())
+                    } else if breakdown.spec.kind == .depth {
+                        let baseStr = breakdown.spec.formatTotal(totalRawUnits: breakdown.spec.baseOffsetRawUnits)
+                        Text("Reversed Scale • Rod +\(baseStr)")
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Color.indigo.opacity(0.85), in: Capsule())
                     }
 
                     Spacer()
@@ -204,6 +212,8 @@ struct OpticalLoupeView: View {
         let datumColor: Color = showGuides ? Color(red: 0.04, green: 0.50, blue: 0.42) : Color.black.opacity(0.88)
         context.stroke(datumPath, with: .color(datumColor), lineWidth: showGuides ? 2.0 : 1.6)
 
+        let reversed = spec.isReversedSleeveScale
+
         switch spec.system {
         case .metric:
             let pxPerRawUnit: CGFloat = 46.0 / 1000.0 // 46 px per 1.0 mm, 23 px per 0.5 mm
@@ -213,11 +223,13 @@ struct OpticalLoupeView: View {
 
             for mm in 0...25 {
                 let raw = mm * 1_000
-                let x = junctionX - CGFloat(breakdown.rawUnits - raw) * pxPerRawUnit
+                let x = reversed
+                    ? (junctionX - CGFloat(raw - breakdown.rawUnits) * pxPerRawUnit)
+                    : (junctionX - CGFloat(breakdown.rawUnits - raw) * pxPerRawUnit)
                 guard x > -30 && x <= junctionX + 0.25 else { continue }
 
                 let isFive = mm % 5 == 0
-                let isActiveMajor = showGuides && mm == activeWholeMm
+                let isActiveMajor = showGuides && (reversed ? (mm == activeWholeMm + 1) : (mm == activeWholeMm))
                 let dir: CGFloat = isVernier ? 1.0 : -1.0
                 let h: CGFloat = isVernier ? (isFive ? 22 : 16) : (isFive ? 32 : 21)
 
@@ -232,7 +244,7 @@ struct OpticalLoupeView: View {
                 )
 
                 let showNumber = isFive || !isVernier || isActiveMajor
-                if showNumber && (isFive || mm % 1 == 0) {
+                if showNumber {
                     let fontSize: CGFloat = isFive ? 12 : 9.5
                     let lbl = Text("\(mm)")
                         .font(.system(size: fontSize, weight: isFive || isActiveMajor ? .bold : .medium, design: .monospaced))
@@ -244,11 +256,13 @@ struct OpticalLoupeView: View {
                 // Half-millimeter mark
                 if mm < 25 {
                     let halfRaw = raw + 500
-                    let hx = junctionX - CGFloat(breakdown.rawUnits - halfRaw) * pxPerRawUnit
+                    let hx = reversed
+                        ? (junctionX - CGFloat(halfRaw - breakdown.rawUnits) * pxPerRawUnit)
+                        : (junctionX - CGFloat(breakdown.rawUnits - halfRaw) * pxPerRawUnit)
                     if hx > -20 && hx <= junctionX + 0.25 {
-                        let isActiveMinor = showGuides && mm == activeWholeMm && activeHalfMm == 1
+                        let isActiveMinor = showGuides && !reversed && mm == activeWholeMm && activeHalfMm == 1
                         let hh: CGFloat = isVernier ? 11 : 22
-                        let hDir: CGFloat = 1.0 // always below datum!
+                        let hDir: CGFloat = 1.0
                         let hTick = Path { p in
                             p.move(to: CGPoint(x: hx, y: datumY))
                             p.addLine(to: CGPoint(x: hx, y: datumY + hDir * hh))
@@ -276,14 +290,16 @@ struct OpticalLoupeView: View {
 
             for i in 0...40 {
                 let raw = i * 250
-                let x = junctionX - CGFloat(breakdown.rawUnits - raw) * pxPerRawUnit
+                let x = reversed
+                    ? (junctionX - CGFloat(raw - breakdown.rawUnits) * pxPerRawUnit)
+                    : (junctionX - CGFloat(breakdown.rawUnits - raw) * pxPerRawUnit)
                 guard x > -30 && x <= junctionX + 0.25 else { continue }
 
                 let mod4 = i % 4
                 let isMajor = mod4 == 0
                 let isMid = mod4 == 2
-                let isActiveMajor = showGuides && i == activeMajorIndex
-                let isActiveMinor = showGuides && breakdown.sleeveMinorCount > 0 && i == activeMinorIndex
+                let isActiveMajor = showGuides && (reversed ? (i == activeMajorIndex + 4) : (i == activeMajorIndex))
+                let isActiveMinor = showGuides && !reversed && breakdown.sleeveMinorCount > 0 && i == activeMinorIndex
 
                 let dir: CGFloat = isVernier ? 1.0 : -1.0
                 let h: CGFloat

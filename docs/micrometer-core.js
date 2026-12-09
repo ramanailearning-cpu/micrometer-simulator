@@ -1,5 +1,5 @@
 // MicrometerCore — Exact integer-arithmetic metrology engine (1:1 parity with Swift MicrometerCore)
-// Supports all 8 configurations: Outside/Inside × Metric/Imperial × Standard/Vernier + 5 Extension Rods.
+// Supports all 12 configurations: Outside/Inside/Depth × Metric/Imperial × Standard/Vernier + Interchangeable Rods.
 
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -10,36 +10,64 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const EXTENSION_RODS = [0, 1, 2, 3, 4].map((index) => ({
-    index,
-    baseOffsetRawUnits(system) {
-      return system === 'metric' ? (index + 1) * 25000 : (index + 1) * 10000;
-    },
-    rodLengthRawUnits(system) {
-      return system === 'metric' ? index * 25000 : index * 10000;
-    },
-    rangeLabel(system) {
-      if (system === 'metric') {
-        const start = (index + 1) * 25;
-        return `${start}–${start + 25} mm`;
-      }
-      const start = index + 1;
-      return `${start}–${start + 1}"`;
-    },
-    rodName(system) {
-      if (index === 0) return `Head Only (${this.rangeLabel(system)})`;
-      if (system === 'metric') return `+${index * 25} mm Rod (${this.rangeLabel(system)})`;
-      return `+${index}" Rod (${this.rangeLabel(system)})`;
-    },
-    shortStamp(system) {
-      if (index === 0) return 'HEAD';
-      return system === 'metric' ? `+${index * 25} mm` : `+${index}"`;
-    },
-  }));
+  function makeRod(index) {
+    return {
+      index,
+      baseOffsetRawUnits(system, kind = 'inside') {
+        const span = system === 'metric' ? 25000 : 10000;
+        if (kind === 'outside') return 0;
+        if (kind === 'depth') return Math.min(index, 5) * span;
+        return (Math.min(index, 4) + 1) * span;
+      },
+      rodLengthRawUnits(system) {
+        return system === 'metric' ? index * 25000 : index * 10000;
+      },
+      rangeLabel(system, kind = 'inside') {
+        if (kind === 'outside') return system === 'metric' ? '0–25 mm' : '0–1"';
+        if (kind === 'depth') {
+          if (system === 'metric') {
+            const start = Math.min(index, 5) * 25;
+            return `${start}–${start + 25} mm`;
+          }
+          const start = Math.min(index, 5);
+          return `${start}–${start + 1}"`;
+        }
+        if (system === 'metric') {
+          const start = (Math.min(index, 4) + 1) * 25;
+          return `${start}–${start + 25} mm`;
+        }
+        const start = Math.min(index, 4) + 1;
+        return `${start}–${start + 1}"`;
+      },
+      rodName(system, kind = 'inside') {
+        const range = this.rangeLabel(system, kind);
+        if (kind === 'outside') return range;
+        if (kind === 'depth') return `Rod #${index + 1} (${range})`;
+        if (index === 0) return `Head Only (${range})`;
+        return system === 'metric' ? `+${index * 25} mm Rod (${range})` : `+${index}" Rod (${range})`;
+      },
+      shortStamp(system, kind = 'inside') {
+        if (kind === 'outside') return '';
+        if (kind === 'depth') return this.rangeLabel(system, 'depth');
+        if (index === 0) return 'HEAD';
+        return system === 'metric' ? `+${index * 25} mm` : `+${index}"`;
+      },
+    };
+  }
 
-  function getRod(index) {
-    const clamped = Math.max(0, Math.min(4, index | 0));
-    return EXTENSION_RODS[clamped];
+  const EXTENSION_RODS = [0, 1, 2, 3, 4].map(makeRod);
+  const DEPTH_RODS = [0, 1, 2, 3, 4, 5].map(makeRod);
+
+  function rodsForKind(kind) {
+    if (kind === 'depth') return DEPTH_RODS;
+    if (kind === 'inside') return EXTENSION_RODS;
+    return [EXTENSION_RODS[0]];
+  }
+
+  function getRod(index, kind = 'inside') {
+    const list = rodsForKind(kind);
+    const clamped = Math.max(0, Math.min(list.length - 1, index | 0));
+    return list[clamped];
   }
 
   class MicrometerSpec {
@@ -47,7 +75,11 @@
       this.kind = kind;
       this.system = system;
       this.scaleType = scaleType;
-      this.extensionRod = getRod(rodIndex);
+      this.extensionRod = getRod(rodIndex, kind);
+    }
+
+    get isReversedSleeveScale() {
+      return this.kind === 'depth';
     }
 
     get maxRawUnits() {
@@ -55,7 +87,7 @@
     }
 
     get baseOffsetRawUnits() {
-      return this.kind === 'inside' ? this.extensionRod.baseOffsetRawUnits(this.system) : 0;
+      return this.extensionRod.baseOffsetRawUnits(this.system, this.kind);
     }
 
     get minTotalRawUnits() {
@@ -88,8 +120,7 @@
     }
 
     get rangeBadge() {
-      if (this.kind === 'inside') return this.extensionRod.rangeLabel(this.system);
-      return this.system === 'metric' ? '0–25 mm' : '0–1"';
+      return this.extensionRod.rangeLabel(this.system, this.kind);
     }
 
     get resolutionBadge() {
@@ -100,7 +131,7 @@
     get instrumentTitle() {
       const sys = this.system === 'metric' ? 'Metric' : 'Imperial';
       const scale = this.scaleType === 'vernier' ? 'Vernier ' : '';
-      const kindStr = this.kind === 'outside' ? 'Outside' : 'Inside';
+      const kindStr = this.kind === 'outside' ? 'Outside' : this.kind === 'inside' ? 'Inside' : 'Depth';
       return `${sys} ${scale}${kindStr} Micrometer (${this.rangeBadge})`;
     }
 
@@ -150,9 +181,15 @@
       return this.headRawUnitsFromTotal(totalRaw);
     }
 
-    static bestExtensionRodIndex(mm, system) {
+    static bestExtensionRodIndex(mm, system, kind = 'inside') {
+      if (kind === 'outside') return 0;
       const totalRaw = system === 'metric' ? Math.round(mm * 1000) : Math.round((mm / 25.4) * 10000);
       const span = system === 'metric' ? 25000 : 10000;
+      if (kind === 'depth') {
+        const idx = Math.max(0, Math.min(5, Math.floor(totalRaw / span)));
+        if (idx > 0 && totalRaw === idx * span) return idx - 1;
+        return idx;
+      }
       const idx = Math.max(0, Math.min(4, Math.floor((totalRaw - span) / span)));
       if (idx > 0 && totalRaw === (idx + 1) * span) return idx - 1;
       return idx;
@@ -194,7 +231,7 @@
       const detail =
         spec.extensionRod.index === 0
           ? 'Micrometer head minimum'
-          : `Head (${spec.system === 'metric' ? '25 mm' : '1"'}) ${spec.extensionRod.shortStamp(spec.system)} rod`;
+          : `Head (${spec.system === 'metric' ? '25 mm' : '1"'}) ${spec.extensionRod.shortStamp(spec.system, 'inside')} rod`;
       components.push({
         id: 'base',
         title: 'Base Head + Rod',
@@ -202,8 +239,19 @@
         formattedValue: `${offsetVal.toFixed(places)}${unit}`,
         accent: 'baseOffset',
       });
+    } else if (spec.kind === 'depth') {
+      const offsetVal = spec.valueFromTotalRawUnits(spec.baseOffsetRawUnits);
+      const unit = spec.system === 'metric' ? ' mm' : '"';
+      components.push({
+        id: 'base',
+        title: 'Depth Rod Offset',
+        detail: `Rod #${spec.extensionRod.index + 1} (${spec.rangeBadge})`,
+        formattedValue: `${offsetVal.toFixed(places)}${unit}`,
+        accent: 'baseOffset',
+      });
     }
 
+    const coveredHint = spec.kind === 'depth' ? ' covered' : '';
     let sleeveMajorCount = 0;
     let sleeveMinorCount = 0;
     let thimbleDivision = 0;
@@ -220,15 +268,18 @@
       components.push(
         {
           id: 'major',
-          title: 'Sleeve Main (1 mm)',
-          detail: `${sleeveMajorCount} × 1.0 mm`,
+          title: spec.kind === 'depth' ? 'Sleeve Covered (1 mm)' : 'Sleeve Main (1 mm)',
+          detail: `${sleeveMajorCount} × 1.0 mm${coveredHint}`,
           formattedValue: `${sleeveMajorCount.toFixed(places)} mm`,
           accent: 'sleeveMajor',
         },
         {
           id: 'minor',
           title: 'Sleeve Half (0.5 mm)',
-          detail: sleeveMinorCount === 1 ? 'Visible (+0.5 mm)' : 'Not visible',
+          detail:
+            sleeveMinorCount === 1
+              ? spec.kind === 'depth' ? 'Covered (+0.5 mm)' : 'Visible (+0.5 mm)'
+              : spec.kind === 'depth' ? 'Still exposed' : 'Not visible',
           formattedValue: `${(sleeveMinorCount * 0.5).toFixed(places)} mm`,
           accent: 'sleeveMinor',
         },
@@ -262,15 +313,15 @@
       components.push(
         {
           id: 'major',
-          title: 'Sleeve Major (0.100")',
-          detail: `${sleeveMajorCount} × 0.100"`,
+          title: spec.kind === 'depth' ? 'Sleeve Covered (0.100")' : 'Sleeve Major (0.100")',
+          detail: `${sleeveMajorCount} × 0.100"${coveredHint}`,
           formattedValue: `${(sleeveMajorCount * 0.1).toFixed(places)}"`,
           accent: 'sleeveMajor',
         },
         {
           id: 'minor',
           title: 'Sleeve Sub (0.025")',
-          detail: `${sleeveMinorCount} × 0.025"`,
+          detail: `${sleeveMinorCount} × 0.025"${coveredHint}`,
           formattedValue: `${(sleeveMinorCount * 0.025).toFixed(places)}"`,
           accent: 'sleeveMinor',
         },
@@ -342,14 +393,35 @@
     { id: 'bore-136', name: '136.842 mm Engine Liner Bore', thicknessMm: 136.842, material: 'copper', kind: 'inside', isMystery: false },
   ];
 
+  const DEPTH_PRESETS = [
+    { id: 'step-12', name: '12.500 mm Precision Step Block', thicknessMm: 12.5, material: 'ceramic', kind: 'depth', isMystery: false },
+    { id: 'cbore-18', name: '18.742 mm Blind Counterbore', thicknessMm: 18.742, material: 'steel', kind: 'depth', isMystery: false },
+    { id: 'slot-34', name: '1-3/8" Machined Keyway Slot', thicknessMm: 34.925, material: 'steel', kind: 'depth', isMystery: false },
+    { id: 'pocket-63', name: '2.5" Mold Cavity Pocket', thicknessMm: 63.5, material: 'brass', kind: 'depth', isMystery: false },
+    { id: 'manifold-88', name: '3.5" Valve Manifold Bore', thicknessMm: 88.9, material: 'anodizedAluminum', kind: 'depth', isMystery: false },
+    { id: 'blind-118', name: '118.435 mm Deep Blind Hole', thicknessMm: 118.435, material: 'copper', kind: 'depth', isMystery: false },
+  ];
+
+  function presetsForKind(kind) {
+    if (kind === 'inside') return INSIDE_PRESETS;
+    if (kind === 'depth') return DEPTH_PRESETS;
+    return OUTSIDE_PRESETS;
+  }
+
   function randomMysteryWorkpiece(spec) {
     const minHead = Math.floor(spec.maxRawUnits * 0.12);
     const maxHead = Math.floor(spec.maxRawUnits * 0.88);
     const raw = spec.clampAndSnap(minHead + Math.floor(Math.random() * (maxHead - minHead + 1)));
     const mats = ['steel', 'brass', 'copper', 'anodizedAluminum'];
+    const name =
+      spec.kind === 'outside'
+        ? 'Mystery Machined Part'
+        : spec.kind === 'inside'
+        ? 'Mystery Machined Bore'
+        : 'Mystery Blind Hole / Step';
     return {
       id: `mystery-${Math.random().toString(36).slice(2, 8)}`,
-      name: spec.kind === 'outside' ? 'Mystery Machined Part' : 'Mystery Machined Bore',
+      name,
       thicknessMm: spec.millimetersFromHead(raw),
       material: mats[Math.floor(Math.random() * mats.length)],
       kind: spec.kind,
@@ -406,12 +478,16 @@
 
   return {
     EXTENSION_RODS,
+    DEPTH_RODS,
+    rodsForKind,
     getRod,
     MicrometerSpec,
     vernierLineOffset,
     computeBreakdown,
     OUTSIDE_PRESETS,
     INSIDE_PRESETS,
+    DEPTH_PRESETS,
+    presetsForKind,
     randomMysteryWorkpiece,
     evaluateQuiz,
   };

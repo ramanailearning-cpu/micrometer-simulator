@@ -7,8 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Micrometer" />
-  <meta name="description" content="Precision Outside & Inside Micrometer Simulator for Metric & Imperial (Standard & Vernier scales) — works offline on iPhone, Android, Windows, and Mac." />
-  <title>Micrometer Simulator — Outside &amp; Inside (Metric, Imperial &amp; Vernier)</title>
+  <meta name="description" content="Precision Outside, Inside &amp; Depth Micrometer Simulator for Metric &amp; Imperial (Standard &amp; Vernier scales) — works offline on iPhone, Android, Windows, and Mac." />
+  <title>Micrometer Simulator — Outside, Inside &amp; Depth (Metric, Imperial &amp; Vernier)</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
@@ -22,6 +22,7 @@
         <div class="segmented" role="group" aria-label="Micrometer Type">
           <button id="btnKindOutside" class="active" data-kind="outside">Outside</button>
           <button id="btnKindInside" data-kind="inside">Inside</button>
+          <button id="btnKindDepth" data-kind="depth">Depth</button>
         </div>
         <div class="segmented" role="group" aria-label="Measurement System">
           <button id="btnSysMetric" class="active" data-system="metric">Metric</button>
@@ -177,14 +178,14 @@
           <div id="breakdownBody" class="breakdown-list"></div>
         </div>
 
-        <!-- Extension Rod Card (Inside mode only) -->
+        <!-- Extension / Depth Rod Card (Inside & Depth modes) -->
         <div id="rodCard" class="card card-pad hidden">
           <div class="row-between" style="margin-bottom:8px;">
-            <span class="section-label">Extension Rod Set</span>
+            <span id="rodCardHeading" class="section-label">Extension Rod Set</span>
             <span id="rodRangeLabel" style="font-family:var(--mono);font-size:11px;font-weight:700;color:var(--indigo);">25–50 mm</span>
           </div>
-          <select id="rodSelectSidebar" class="select-input" aria-label="Extension Rod"></select>
-          <div class="hint-text" style="margin-top:6px;">Tubular inside micrometers add the head minimum + attached extension rod to the sleeve &amp; thimble reading.</div>
+          <select id="rodSelectSidebar" class="select-input" aria-label="Extension or Depth Rod"></select>
+          <div id="rodCardHint" class="hint-text" style="margin-top:6px;">Tubular inside micrometers add the head minimum + attached extension rod to the sleeve &amp; thimble reading.</div>
         </div>
 
         <!-- Workpiece / Internal Bore Card -->

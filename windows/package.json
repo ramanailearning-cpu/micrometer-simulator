@@ -1,7 +1,7 @@
 {
   "name": "micrometer-simulator-windows",
-  "version": "1.1.0",
-  "description": "Precision Outside & Inside Micrometer Simulator for Windows (Metric & Imperial, Standard & Vernier)",
+  "version": "1.2.0",
+  "description": "Precision Outside, Inside & Depth Micrometer Simulator for Windows (Metric & Imperial, Standard & Vernier)",
   "main": "main.js",
   "author": "Ramanpreet Singh",
   "license": "MIT",
