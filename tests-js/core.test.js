@@ -100,4 +100,45 @@ test('Depth Metric & Imperial rods, reversed scale, and quiz evaluation', () => 
   assert.equal(evaluateQuiz('13.507', 13507, dm2).errorRawUnits, -50000);
 });
 
+test('Vernier Caliper Metric (0.02 mm) & Imperial (0.001 in) exact collinearity', () => {
+  const mv = new MicrometerSpec({ kind: 'vernierCaliper', system: 'metric' });
+  assert.equal(mv.resolutionBadge, '0.02 mm');
+  const mb = computeBreakdown(mv, 34680);
+  assert.equal(mb.formattedTotal, '34.68 mm');
+  assert.equal(mb.vernierDivision, 34);
+  assert.equal(mb.coincidingThimbleMark, 68);
+  for (let k = 0; k < 50; k++) {
+    const br = computeBreakdown(mv, 27000 + k * 20);
+    assert.ok(Math.abs(br.caliperVernierMarkPosition(k) - br.coincidingThimbleMark) < 1e-9);
+  }
+
+  const iv = new MicrometerSpec({ kind: 'vernierCaliper', system: 'imperial' });
+  assert.equal(iv.resolutionBadge, '0.001"');
+  const ib = computeBreakdown(iv, 13680);
+  assert.equal(ib.formattedTotal, '1.368"');
+  assert.equal(ib.vernierDivision, 18);
+  for (let k = 0; k < 25; k++) {
+    const br = computeBreakdown(iv, 21250 + k * 10);
+    assert.ok(Math.abs(br.caliperVernierMarkPosition(k) - br.coincidingThimbleMark * 0.025) < 1e-9);
+  }
+});
+
+test('Dial Caliper Metric (0.01 mm) & Imperial (0.001 in) breakdowns and quiz', () => {
+  const md = new MicrometerSpec({ kind: 'dialCaliper', system: 'metric' });
+  const mb = computeBreakdown(md, 48640);
+  assert.equal(mb.formattedTotal, '48.64 mm');
+  assert.equal(mb.sleeveMajorCount, 48);
+  assert.equal(mb.thimbleDivision, 64);
+
+  const id = new MicrometerSpec({ kind: 'dialCaliper', system: 'imperial' });
+  const ib = computeBreakdown(id, 23680);
+  assert.equal(ib.formattedTotal, '2.368"');
+  assert.equal(ib.sleeveMajorCount, 2);
+  assert.equal(ib.sleeveMinorCount, 3);
+  assert.equal(ib.thimbleDivision, 68);
+
+  assert.equal(evaluateQuiz('48.64 mm', 48640, md).isCorrect, true);
+  assert.equal(evaluateQuiz('2.368"', 23680, id).isCorrect, true);
+});
+
 console.log('All JS metrology tests passed!');

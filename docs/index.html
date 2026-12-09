@@ -7,8 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Micrometer" />
-  <meta name="description" content="Precision Outside, Inside &amp; Depth Micrometer Simulator for Metric &amp; Imperial (Standard &amp; Vernier scales) — works offline on iPhone, Android, Windows, and Mac." />
-  <title>Micrometer Simulator — Outside, Inside &amp; Depth (Metric, Imperial &amp; Vernier)</title>
+  <meta name="description" content="Precision Outside, Inside &amp; Depth Micrometer + Vernier &amp; Dial Caliper Simulator for Metric &amp; Imperial — works offline on iPhone, Android, Windows, and Mac." />
+  <title>Micrometer &amp; Caliper Simulator — Outside, Inside, Depth, Vernier &amp; Dial</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
@@ -19,16 +19,18 @@
     <!-- Top Toolbar -->
     <header class="toolbar">
       <div class="toolbar-group">
-        <div class="segmented" role="group" aria-label="Micrometer Type">
+        <div class="segmented" role="group" aria-label="Tool Type">
           <button id="btnKindOutside" class="active" data-kind="outside">Outside</button>
           <button id="btnKindInside" data-kind="inside">Inside</button>
           <button id="btnKindDepth" data-kind="depth">Depth</button>
+          <button id="btnKindVernierCal" data-kind="vernierCaliper">Vernier Cal.</button>
+          <button id="btnKindDialCal" data-kind="dialCaliper">Dial Cal.</button>
         </div>
         <div class="segmented" role="group" aria-label="Measurement System">
           <button id="btnSysMetric" class="active" data-system="metric">Metric</button>
           <button id="btnSysImperial" data-system="imperial">Imperial</button>
         </div>
-        <div class="segmented" role="group" aria-label="Scale Type">
+        <div id="scaleSegmented" class="segmented" role="group" aria-label="Scale Type">
           <button id="btnScaleStandard" data-scale="standard">Standard</button>
           <button id="btnScaleVernier" class="active" data-scale="vernier">Vernier</button>
         </div>
@@ -69,7 +71,7 @@
         <div id="loupeContainer" class="loupe-wrap">
           <canvas id="loupeCanvas" aria-label="3.5x Optical Scale Loupe"></canvas>
           <div class="loupe-hud">
-            <span class="pill pill-dark">🔍 3.5× Optical Scale Loupe</span>
+            <span id="loupeTitleBadge" class="pill pill-dark">🔍 3.5× Optical Scale Loupe</span>
             <span id="loupeBaseBadge" class="pill pill-indigo hidden"></span>
             <span class="spacer"></span>
             <span id="loupeVernierBadge" class="pill pill-orange hidden"></span>
@@ -201,7 +203,7 @@
 
         <!-- How to Read Card -->
         <div class="card card-pad">
-          <span class="section-label">How to Read This Micrometer</span>
+          <span class="section-label">How to Read This Instrument</span>
           <div id="howToReadBody" class="how-to-text"></div>
         </div>
       </aside>

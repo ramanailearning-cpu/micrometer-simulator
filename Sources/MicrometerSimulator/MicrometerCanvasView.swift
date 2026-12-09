@@ -23,10 +23,17 @@ struct MicrometerCanvasView: View {
     private let thimbleHalfH: CGFloat = 48
     private let insideRightAssemblyLength: CGFloat = 236
 
+    // Caliper geometry constants
+    private let caliperJawFaceX: CGFloat = 122
+    private let caliperZeroX: CGFloat = 178
+    private let caliperMaxTravelPx: CGFloat = 450
+    private let caliperBeamTopY: CGFloat = 132
+    private let caliperBeamBottomY: CGFloat = 186
+
     private var activeAxisY: CGFloat {
         switch viewModel.kind {
         case .outside: return outsideAxisY
-        case .inside: return insideAxisY
+        case .inside, .vernierCaliper, .dialCaliper: return insideAxisY
         case .depth: return depthAxisY
         }
     }
@@ -130,6 +137,20 @@ struct MicrometerCanvasView: View {
                             rodTipX: rodTipX,
                             spec: viewModel.spec
                         )
+
+                    case .vernierCaliper, .dialCaliper:
+                        let calTravel = CGFloat(breakdown.normalizedOpening) * caliperMaxTravelPx
+                        drawCaliperWorkpieceIfPresent(in: &context, calTravel: calTravel)
+                        drawCaliperDepthBlade(in: &context, calTravel: calTravel)
+                        drawCaliperBeamAndFixedJaws(in: &context, breakdown: breakdown)
+                        drawCaliperSlider(
+                            in: &context,
+                            breakdown: breakdown,
+                            calTravel: calTravel,
+                            isLocked: viewModel.isLocked,
+                            warningPulse: viewModel.lockWarningPulse,
+                            contactPulse: viewModel.ratchetContactPulse
+                        )
                     }
                 }
                 .contentShape(Rectangle())
@@ -147,7 +168,13 @@ struct MicrometerCanvasView: View {
                     let dominant = abs(dy) >= abs(dx) ? dy : dx
                     guard abs(dominant) > 0.01 else { return }
                     let baseScale: Double
-                    if isShift || isOption {
+                    if viewModel.kind.isCaliper {
+                        if isShift || isOption {
+                            baseScale = Double(viewModel.spec.stepRawUnits) * 0.25
+                        } else {
+                            baseScale = viewModel.system == .metric ? 40.0 : 18.0
+                        }
+                    } else if isShift || isOption {
                         baseScale = viewModel.scaleType == .vernier ? 0.16 : 0.65
                     } else {
                         baseScale = viewModel.system == .metric ? 3.2 : 1.8
@@ -185,6 +212,12 @@ struct MicrometerCanvasView: View {
     }
 
     private func isPointOnLockNut(_ pt: CGPoint) -> Bool {
+        if viewModel.kind.isCaliper {
+            let calTravel = CGFloat(viewModel.breakdown.normalizedOpening) * caliperMaxTravelPx
+            let screwX = caliperZeroX + calTravel + 24
+            let rect = CGRect(x: screwX - 22, y: caliperBeamTopY - 40, width: 44, height: 42)
+            return rect.contains(pt)
+        }
         let rect = CGRect(x: lockCenterX - 24, y: activeAxisY - 56, width: 48, height: 112)
         return rect.contains(pt)
     }
@@ -221,7 +254,13 @@ struct MicrometerCanvasView: View {
         }
 
         let delta: Double
-        if abs(dx) > abs(dy) * 1.4 {
+        if viewModel.kind.isCaliper {
+            // Direct 1:1 horizontal sliding on caliper jaws/carriage; Shift slows to micro-step
+            let rawPerPx = Double(viewModel.spec.maxRawUnits) / Double(caliperMaxTravelPx)
+            let speed = isShift ? 0.06 : 1.0
+            let dominantDrag = abs(dx) >= abs(dy) ? dx : dy
+            delta = Double(dominantDrag) * rawPerPx * speed / Double(max(layout.scale, 0.25))
+        } else if abs(dx) > abs(dy) * 1.4 {
             let signedDx = viewModel.kind == .depth ? -dx : dx
             delta = Double(signedDx) * horizontalSensitivity / Double(max(layout.scale, 0.25))
         } else {
@@ -906,6 +945,445 @@ struct MicrometerCanvasView: View {
             .font(.system(size: 10, weight: .semibold, design: .monospaced))
             .foregroundStyle(.secondary)
         context.draw(lbl, at: CGPoint(x: max(185, (leftX + depthBaseFaceX) * 0.5), y: guideY + 16))
+    }
+
+    // MARK: - Drawing: Vernier Caliper & Dial Caliper
+
+    private func drawCaliperWorkpieceIfPresent(in context: inout GraphicsContext, calTravel: CGFloat) {
+        guard let workpiece = viewModel.activeWorkpiece, workpiece.kind.isCaliper else { return }
+        let spec = viewModel.spec
+        let stopUnits = spec.rawUnits(fromMillimeters: workpiece.thicknessMm)
+        let widthPx = max(6, CGFloat(Double(stopUnits) / Double(spec.maxRawUnits)) * caliperMaxTravelPx)
+        let partRect = CGRect(x: caliperJawFaceX, y: 222, width: widthPx, height: 86)
+        let rounded = Path(roundedRect: partRect, cornerRadius: 3)
+        context.fill(
+            rounded,
+            with: .linearGradient(
+                Gradient(colors: materialColors(for: workpiece.material)),
+                startPoint: CGPoint(x: partRect.minX, y: partRect.minY),
+                endPoint: CGPoint(x: partRect.minX, y: partRect.maxY)
+            )
+        )
+        context.stroke(rounded, with: .color(.black.opacity(0.45)), lineWidth: 1.2)
+
+        if abs((caliperJawFaceX + calTravel) - partRect.maxX) < 1.6 {
+            let contact = Path { p in
+                p.move(to: CGPoint(x: partRect.maxX, y: partRect.minY + 6))
+                p.addLine(to: CGPoint(x: partRect.maxX, y: partRect.maxY - 6))
+            }
+            context.stroke(contact, with: .color(Color.orange), lineWidth: 2.8)
+        }
+
+        if widthPx > 34 {
+            let txt = Text(workpiece.isMystery ? "?" : "PART")
+                .font(.system(size: workpiece.isMystery ? 18 : 10, weight: .bold, design: .rounded))
+                .foregroundStyle(workpiece.material == .ceramic || workpiece.material == .anodizedAluminum ? Color.white.opacity(0.88) : Color.black.opacity(0.55))
+            context.draw(txt, at: CGPoint(x: partRect.midX, y: partRect.midY))
+        }
+    }
+
+    private func drawCaliperDepthBlade(in context: inout GraphicsContext, calTravel: CGFloat) {
+        let beamRightX: CGFloat = 865
+        let bladeExt = min(82, calTravel * 0.18)
+        guard bladeExt > 1 else { return }
+        let bladeRect = CGRect(x: beamRightX - 2, y: (caliperBeamTopY + caliperBeamBottomY) * 0.5 - 4.5, width: bladeExt + 2, height: 9)
+        fillCylinderMetal(in: &context, rect: bladeRect, cornerRadius: 1, shiny: true)
+        context.stroke(Path(bladeRect), with: .color(.black.opacity(0.42)), lineWidth: 0.9)
+    }
+
+    private func drawCaliperBeamAndFixedJaws(in context: inout GraphicsContext, breakdown: ReadingBreakdown) {
+        let spec = breakdown.spec
+        let beamRightX: CGFloat = 865
+
+        // Continuous stainless-steel fixed jaw + main beam profile
+        let bodyPath = Path { p in
+            // Upper fixed inside jaw (sharp knife edge on x = caliperJawFaceX)
+            p.move(to: CGPoint(x: caliperJawFaceX, y: 38))
+            p.addLine(to: CGPoint(x: caliperJawFaceX - 6, y: 42))
+            p.addCurve(
+                to: CGPoint(x: 84, y: 120),
+                control1: CGPoint(x: 98, y: 66),
+                control2: CGPoint(x: 86, y: 92)
+            )
+            // Left spine down to lower outside jaw
+            p.addLine(to: CGPoint(x: 72, y: 144))
+            p.addLine(to: CGPoint(x: 72, y: 274))
+            p.addCurve(
+                to: CGPoint(x: 114, y: 326),
+                control1: CGPoint(x: 72, y: 304),
+                control2: CGPoint(x: 92, y: 324)
+            )
+            p.addLine(to: CGPoint(x: caliperJawFaceX, y: 326))
+            p.addLine(to: CGPoint(x: caliperJawFaceX, y: caliperBeamBottomY))
+            // Main horizontal beam bottom edge
+            p.addLine(to: CGPoint(x: beamRightX, y: caliperBeamBottomY))
+            p.addLine(to: CGPoint(x: beamRightX, y: caliperBeamTopY))
+            // Back to upper fixed jaw
+            p.addLine(to: CGPoint(x: caliperJawFaceX, y: caliperBeamTopY))
+            p.closeSubpath()
+        }
+
+        context.drawLayer { layer in
+            layer.addFilter(.shadow(color: .black.opacity(0.28), radius: 6, x: 0, y: 4))
+            layer.fill(
+                bodyPath,
+                with: .linearGradient(
+                    Gradient(colors: [
+                        Color(red: 0.80, green: 0.83, blue: 0.86),
+                        Color(red: 0.95, green: 0.96, blue: 0.98),
+                        Color(red: 0.84, green: 0.86, blue: 0.89),
+                        Color(red: 0.72, green: 0.75, blue: 0.79)
+                    ]),
+                    startPoint: CGPoint(x: 72, y: 40),
+                    endPoint: CGPoint(x: 72, y: 326)
+                )
+            )
+        }
+        context.stroke(bodyPath, with: .color(.black.opacity(0.45)), lineWidth: 1.2)
+
+        // Recessed brushed scale track along main beam
+        let scaleTrack = CGRect(x: caliperZeroX - 18, y: caliperBeamTopY + 4, width: beamRightX - caliperZeroX + 10, height: caliperBeamBottomY - caliperBeamTopY - 8)
+        context.fill(Path(scaleTrack), with: .color(Color.white.opacity(0.32)))
+
+        // Draw Main Beam Graduations (Metric 0–150 mm, Imperial 0–6")
+        let tickBaseY = caliperBeamBottomY - 4
+        if spec.system == .metric {
+            let pxPerMm = caliperMaxTravelPx / 150.0 // 3.0 px per mm
+            for mm in 0...200 {
+                let x = caliperZeroX + CGFloat(mm) * pxPerMm
+                guard x <= beamRightX - 8 else { break }
+                let isTen = mm % 10 == 0
+                let isFive = mm % 5 == 0
+                let h: CGFloat = isTen ? 20 : (isFive ? 14 : 9.5)
+                let tick = Path { p in
+                    p.move(to: CGPoint(x: x, y: tickBaseY))
+                    p.addLine(to: CGPoint(x: x, y: tickBaseY - h))
+                }
+                context.stroke(tick, with: .color(.black.opacity(isTen ? 0.90 : 0.74)), lineWidth: isTen ? 1.15 : 0.75)
+
+                if isTen && mm <= 190 {
+                    let lbl = Text("\(mm)")
+                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.black.opacity(0.88))
+                    context.draw(lbl, at: CGPoint(x: x, y: tickBaseY - 28))
+                }
+            }
+            let unitLbl = Text("mm")
+                .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                .foregroundStyle(.black.opacity(0.65))
+            context.draw(unitLbl, at: CGPoint(x: beamRightX - 18, y: caliperBeamTopY + 13))
+        } else {
+            let pxPerInch = caliperMaxTravelPx / 6.0 // 75.0 px per inch
+            if spec.kind == .vernierCaliper {
+                // 40 divisions per inch (0.025")
+                for i in 0...320 {
+                    let x = caliperZeroX + CGFloat(i) * (pxPerInch / 40.0)
+                    guard x <= beamRightX - 8 else { break }
+                    let isInch = i % 40 == 0
+                    let isTenth = i % 4 == 0
+                    let h: CGFloat = isInch ? 22 : (isTenth ? 15 : 8.5)
+                    let tick = Path { p in
+                        p.move(to: CGPoint(x: x, y: tickBaseY))
+                        p.addLine(to: CGPoint(x: x, y: tickBaseY - h))
+                    }
+                    context.stroke(tick, with: .color(.black.opacity(isInch ? 0.92 : (isTenth ? 0.80 : 0.62))), lineWidth: isInch ? 1.3 : (isTenth ? 0.9 : 0.6))
+
+                    if isInch {
+                        let lbl = Text("\(i / 40)")
+                            .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(.black.opacity(0.92))
+                        context.draw(lbl, at: CGPoint(x: x, y: tickBaseY - 31))
+                    } else if isTenth && (i % 40) % 8 == 0 {
+                        let tenth = (i % 40) / 4
+                        let lbl = Text("\(tenth)")
+                            .font(.system(size: 7.2, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.black.opacity(0.70))
+                        context.draw(lbl, at: CGPoint(x: x, y: tickBaseY - 21))
+                    }
+                }
+            } else {
+                // Dial Caliper beam: 10 divisions per inch (0.100" each, matching 0.100"/rev dial!)
+                for i in 0...80 {
+                    let x = caliperZeroX + CGFloat(i) * (pxPerInch / 10.0)
+                    guard x <= beamRightX - 8 else { break }
+                    let isInch = i % 10 == 0
+                    let isHalf = i % 5 == 0
+                    let h: CGFloat = isInch ? 22 : (isHalf ? 16 : 11)
+                    let tick = Path { p in
+                        p.move(to: CGPoint(x: x, y: tickBaseY))
+                        p.addLine(to: CGPoint(x: x, y: tickBaseY - h))
+                    }
+                    context.stroke(tick, with: .color(.black.opacity(isInch ? 0.92 : 0.78)), lineWidth: isInch ? 1.35 : 0.9)
+
+                    if isInch {
+                        let lbl = Text("\(i / 10)")
+                            .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(.black.opacity(0.92))
+                        context.draw(lbl, at: CGPoint(x: x, y: tickBaseY - 31))
+                    } else {
+                        let lbl = Text("\(i % 10)")
+                            .font(.system(size: 7.4, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.black.opacity(0.70))
+                        context.draw(lbl, at: CGPoint(x: x, y: tickBaseY - 21))
+                    }
+                }
+            }
+            let unitLbl = Text("in")
+                .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                .foregroundStyle(.black.opacity(0.65))
+            context.draw(unitLbl, at: CGPoint(x: beamRightX - 16, y: caliperBeamTopY + 13))
+        }
+    }
+
+    private func drawCaliperSlider(
+        in context: inout GraphicsContext,
+        breakdown: ReadingBreakdown,
+        calTravel: CGFloat,
+        isLocked: Bool,
+        warningPulse: Bool,
+        contactPulse: Bool
+    ) {
+        let spec = breakdown.spec
+        let jawX = caliperJawFaceX + calTravel
+        let zeroX = caliperZeroX + calTravel
+        let carriageRightX = zeroX + (spec.kind == .vernierCaliper ? 174 : 168)
+
+        // 1. Moving upper inside jaw + lower outside jaw + slider carriage frame
+        let sliderPath = Path { p in
+            p.move(to: CGPoint(x: jawX, y: 38))
+            p.addLine(to: CGPoint(x: jawX + 6, y: 42))
+            p.addCurve(
+                to: CGPoint(x: jawX + 34, y: 118),
+                control1: CGPoint(x: jawX + 24, y: 66),
+                control2: CGPoint(x: jawX + 32, y: 92)
+            )
+            p.addLine(to: CGPoint(x: carriageRightX, y: 118))
+            p.addLine(to: CGPoint(x: carriageRightX, y: 214))
+            p.addLine(to: CGPoint(x: jawX + 52, y: 214))
+            p.addLine(to: CGPoint(x: jawX + 50, y: 274))
+            p.addCurve(
+                to: CGPoint(x: jawX + 8, y: 326),
+                control1: CGPoint(x: jawX + 50, y: 304),
+                control2: CGPoint(x: jawX + 30, y: 324)
+            )
+            p.addLine(to: CGPoint(x: jawX, y: 326))
+            p.closeSubpath()
+        }
+
+        context.drawLayer { layer in
+            layer.addFilter(.shadow(color: .black.opacity(0.28), radius: 5, x: 1, y: 3))
+            layer.fill(
+                sliderPath,
+                with: .linearGradient(
+                    Gradient(colors: [
+                        Color(red: 0.76, green: 0.79, blue: 0.83),
+                        Color(red: 0.93, green: 0.95, blue: 0.97),
+                        Color(red: 0.80, green: 0.83, blue: 0.87),
+                        Color(red: 0.66, green: 0.69, blue: 0.74)
+                    ]),
+                    startPoint: CGPoint(x: jawX, y: 40),
+                    endPoint: CGPoint(x: jawX, y: 326)
+                )
+            )
+        }
+        context.stroke(
+            sliderPath,
+            with: .color(contactPulse ? Color.orange : Color.black.opacity(0.48)),
+            lineWidth: contactPulse ? 1.8 : 1.2
+        )
+
+        // Cut-out window exposing the main beam scale above the vernier / reference edge!
+        let windowRect = CGRect(
+            x: zeroX - 10,
+            y: caliperBeamTopY + 1,
+            width: carriageRightX - zeroX + 6,
+            height: caliperBeamBottomY - caliperBeamTopY - 3
+        )
+        // Re-clip & draw visible beam inside slider cutout by clearing/overlaying satin beam look
+        // Even cleaner: draw the upper beam collar and lower vernier plate separately so the beam stays visible!
+        // Since sliderPath covered the beam, let's redraw the beam track + ticks inside windowRect!
+        context.drawLayer { winLayer in
+            winLayer.clip(to: Path(windowRect))
+            drawCaliperBeamAndFixedJaws(in: &winLayer, breakdown: breakdown)
+        }
+        context.stroke(Path(windowRect), with: .color(.black.opacity(0.42)), lineWidth: 1.0)
+
+        // Top Locking Thumbscrew (clickable!)
+        let screwX = zeroX + 24
+        let screwStem = CGRect(x: screwX - 4, y: caliperBeamTopY - 22, width: 8, height: 10)
+        let screwHead = CGRect(x: screwX - 11, y: caliperBeamTopY - 35, width: 22, height: 14)
+        fillCylinderMetal(in: &context, rect: screwStem, cornerRadius: 1)
+        let headColor: Color = warningPulse ? .red : (isLocked ? Color(red: 0.88, green: 0.28, blue: 0.22) : Color(red: 0.72, green: 0.75, blue: 0.80))
+        context.fill(Path(roundedRect: screwHead, cornerRadius: 3), with: .color(headColor))
+        context.stroke(Path(roundedRect: screwHead, cornerRadius: 3), with: .color(.black.opacity(0.5)), lineWidth: 1.0)
+        let lockLbl = Text(isLocked ? "LOCKED" : "LOCK")
+            .font(.system(size: 7.5, weight: .bold, design: .rounded))
+            .foregroundStyle(isLocked ? Color.red : Color.secondary)
+        context.draw(lockLbl, at: CGPoint(x: screwX, y: caliperBeamTopY - 43))
+
+        // Thumb roller wheel
+        let roller = CGRect(x: carriageRightX - 24, y: 204, width: 22, height: 22)
+        context.fill(Path(ellipseIn: roller), with: .color(Color(red: 0.52, green: 0.55, blue: 0.60)))
+        context.stroke(Path(ellipseIn: roller), with: .color(.black.opacity(0.5)), lineWidth: 1.0)
+
+        // 2. Vernier Scale Plate OR Circular Dial Face
+        if spec.kind == .vernierCaliper {
+            let plateRect = CGRect(x: zeroX - 10, y: caliperBeamBottomY - 2, width: carriageRightX - zeroX + 6, height: 28)
+            context.fill(
+                Path(plateRect),
+                with: .linearGradient(
+                    Gradient(colors: [
+                        Color(red: 0.94, green: 0.95, blue: 0.97),
+                        Color(red: 0.82, green: 0.84, blue: 0.88)
+                    ]),
+                    startPoint: CGPoint(x: plateRect.minX, y: plateRect.minY),
+                    endPoint: CGPoint(x: plateRect.minX, y: plateRect.maxY)
+                )
+            )
+            context.stroke(Path(plateRect), with: .color(.black.opacity(0.42)), lineWidth: 0.9)
+
+            let showGuide = viewModel.showAlignmentGuides && !viewModel.effectiveReadoutHidden
+            if spec.system == .metric {
+                let pxPerMm = caliperMaxTravelPx / 150.0
+                for k in 0...50 {
+                    let x = zeroX + CGFloat(Double(k) * 0.98) * pxPerMm
+                    let isFive = k % 5 == 0
+                    let isMatch = showGuide && k == breakdown.vernierDivision
+                    let h: CGFloat = isFive ? 12.5 : 8
+                    let tick = Path { p in
+                        p.move(to: CGPoint(x: x, y: plateRect.minY))
+                        p.addLine(to: CGPoint(x: x, y: plateRect.minY + h))
+                    }
+                    context.stroke(tick, with: .color(isMatch ? Color.orange : Color.black.opacity(0.86)), lineWidth: isMatch ? 1.8 : (isFive ? 1.0 : 0.65))
+                    if isFive && k % 10 == 0 {
+                        let digit = (k / 5) % 10
+                        let lbl = Text("\(digit)")
+                            .font(.system(size: 7.8, weight: .bold, design: .monospaced))
+                            .foregroundStyle(isMatch ? Color.orange : Color.black.opacity(0.86))
+                        context.draw(lbl, at: CGPoint(x: x, y: plateRect.minY + 20))
+                    }
+                }
+            } else {
+                let pxPerInch = caliperMaxTravelPx / 6.0
+                for k in 0...25 {
+                    let x = zeroX + CGFloat(Double(k) * 0.049) * pxPerInch
+                    let isFive = k % 5 == 0
+                    let isMatch = showGuide && k == breakdown.vernierDivision
+                    let h: CGFloat = isFive ? 12.5 : 8
+                    let tick = Path { p in
+                        p.move(to: CGPoint(x: x, y: plateRect.minY))
+                        p.addLine(to: CGPoint(x: x, y: plateRect.minY + h))
+                    }
+                    context.stroke(tick, with: .color(isMatch ? Color.orange : Color.black.opacity(0.86)), lineWidth: isMatch ? 1.8 : (isFive ? 1.0 : 0.7))
+                    if isFive {
+                        let lbl = Text("\(k)")
+                            .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(isMatch ? Color.orange : Color.black.opacity(0.86))
+                        context.draw(lbl, at: CGPoint(x: x, y: plateRect.minY + 20))
+                    }
+                }
+            }
+        } else {
+            // Dial Caliper reference edge pointer at zeroX + circular precision dial face!
+            let refEdge = Path { p in
+                p.move(to: CGPoint(x: zeroX, y: caliperBeamBottomY - 3))
+                p.addLine(to: CGPoint(x: zeroX - 5, y: caliperBeamBottomY + 8))
+                p.addLine(to: CGPoint(x: zeroX + 5, y: caliperBeamBottomY + 8))
+                p.closeSubpath()
+            }
+            context.fill(refEdge, with: .color(Color.blue))
+
+            let dialCenter = CGPoint(x: zeroX + 84, y: 248)
+            let dialRadius: CGFloat = 62
+            drawPrecisionDialFace(
+                in: &context,
+                center: dialCenter,
+                radius: dialRadius,
+                breakdown: breakdown,
+                showGuides: viewModel.showAlignmentGuides && !viewModel.effectiveReadoutHidden
+            )
+        }
+    }
+
+    private func drawPrecisionDialFace(
+        in context: inout GraphicsContext,
+        center: CGPoint,
+        radius: CGFloat,
+        breakdown: ReadingBreakdown,
+        showGuides: Bool
+    ) {
+        // Outer metallic bezel
+        let bezelRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        context.drawLayer { l in
+            l.addFilter(.shadow(color: .black.opacity(0.32), radius: 5, x: 0, y: 3))
+            l.fill(
+                Path(ellipseIn: bezelRect),
+                with: .linearGradient(
+                    Gradient(colors: [
+                        Color(red: 0.76, green: 0.79, blue: 0.84),
+                        Color(red: 0.96, green: 0.97, blue: 0.99),
+                        Color(red: 0.44, green: 0.47, blue: 0.52)
+                    ]),
+                    startPoint: CGPoint(x: bezelRect.minX, y: bezelRect.minY),
+                    endPoint: CGPoint(x: bezelRect.maxX, y: bezelRect.maxY)
+                )
+            )
+        }
+        context.stroke(Path(ellipseIn: bezelRect), with: .color(.black.opacity(0.55)), lineWidth: 1.2)
+
+        // Crisp white dial face
+        let faceR = radius * 0.87
+        let faceRect = CGRect(x: center.x - faceR, y: center.y - faceR, width: faceR * 2, height: faceR * 2)
+        context.fill(Path(ellipseIn: faceRect), with: .color(Color(red: 0.98, green: 0.98, blue: 0.96)))
+        context.stroke(Path(ellipseIn: faceRect), with: .color(.black.opacity(0.35)), lineWidth: 0.9)
+
+        // 100 precision dial ticks (0...99)
+        for i in 0..<100 {
+            let angle = -Double.pi / 2.0 + (Double(i) / 100.0) * 2.0 * Double.pi
+            let isTen = i % 10 == 0
+            let isFive = i % 5 == 0
+            let isMatch = showGuides && i == breakdown.thimbleDivision
+            let outerR = faceR - 2
+            let innerR = outerR - (isTen ? faceR * 0.18 : (isFive ? faceR * 0.13 : faceR * 0.08))
+
+            let tick = Path { p in
+                p.move(to: CGPoint(x: center.x + CGFloat(cos(angle)) * innerR, y: center.y + CGFloat(sin(angle)) * innerR))
+                p.addLine(to: CGPoint(x: center.x + CGFloat(cos(angle)) * outerR, y: center.y + CGFloat(sin(angle)) * outerR))
+            }
+            context.stroke(
+                tick,
+                with: .color(isMatch ? Color.orange : Color.black.opacity(isTen ? 0.92 : 0.72)),
+                lineWidth: isMatch ? 2.2 : (isTen ? 1.4 : 0.75)
+            )
+
+            if isTen {
+                let textR = faceR * 0.66
+                let lbl = Text("\(i)")
+                    .font(.system(size: max(8, faceR * 0.175), weight: .bold, design: .monospaced))
+                    .foregroundStyle(.black.opacity(0.88))
+                context.draw(lbl, at: CGPoint(x: center.x + CGFloat(cos(angle)) * textR, y: center.y + CGFloat(sin(angle)) * textR))
+            }
+        }
+
+        // Resolution legend inside dial
+        let legend = Text(breakdown.spec.resolutionBadge)
+            .font(.system(size: max(7, faceR * 0.15), weight: .bold, design: .monospaced))
+            .foregroundStyle(Color.blue.opacity(0.85))
+        context.draw(legend, at: CGPoint(x: center.x, y: center.y + faceR * 0.28))
+
+        // Rotating precision needle
+        let needleAngle = -Double.pi / 2.0 + (Double(breakdown.thimbleDivision) / 100.0) * 2.0 * Double.pi
+        let tipR = faceR * 0.84
+        let tailR = faceR * 0.22
+        let needle = Path { p in
+            p.move(to: CGPoint(x: center.x - CGFloat(cos(needleAngle)) * tailR, y: center.y - CGFloat(sin(needleAngle)) * tailR))
+            p.addLine(to: CGPoint(x: center.x + CGFloat(cos(needleAngle)) * tipR, y: center.y + CGFloat(sin(needleAngle)) * tipR))
+        }
+        context.stroke(needle, with: .color(Color(red: 0.84, green: 0.16, blue: 0.12)), style: StrokeStyle(lineWidth: max(1.8, faceR * 0.045), lineCap: .round))
+
+        // Center cap
+        let capR = faceR * 0.09
+        context.fill(Path(ellipseIn: CGRect(x: center.x - capR, y: center.y - capR, width: capR * 2, height: capR * 2)), with: .color(.black.opacity(0.85)))
     }
 
     // MARK: - Drawing: Outside C-Frame

@@ -14,14 +14,14 @@ struct ContentView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
-                Picker("Type", selection: $viewModel.kind) {
+                Picker("Tool", selection: $viewModel.kind) {
                     ForEach(MicrometerType.allCases) { kind in
-                        Text(kind.displayName).tag(kind)
+                        Text(kind.shortTabName).tag(kind)
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 210)
-                .help("Switch between Outside, Inside, and Depth Micrometer (⌘O / ⌘I / ⌘D)")
+                .frame(width: 390)
+                .help("Switch tool: Outside (⌘O), Inside (⌘I), Depth (⌘D), Vernier Caliper (⌘5), Dial Caliper (⌘6)")
 
                 Picker("System", selection: $viewModel.system) {
                     ForEach(MeasurementSystem.allCases) { sys in
@@ -29,17 +29,19 @@ struct ContentView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 155)
+                .frame(width: 140)
                 .help("Switch between Metric (mm) and Imperial (in)")
 
-                Picker("Scale", selection: $viewModel.scaleType) {
-                    ForEach(ScaleType.allCases) { scale in
-                        Text(scale.displayName).tag(scale)
+                if viewModel.kind.isMicrometer {
+                    Picker("Scale", selection: $viewModel.scaleType) {
+                        ForEach(ScaleType.allCases) { scale in
+                            Text(scale.displayName).tag(scale)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .frame(width: 145)
+                    .help("Switch between Standard and Vernier high-resolution scale")
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 155)
-                .help("Switch between Standard and Vernier high-resolution scale")
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -120,6 +122,7 @@ struct ContentView: View {
                         case .outside: return "RATCHET CONTACT"
                         case .inside: return "BORE WALL CONTACT"
                         case .depth: return "BOTTOM CONTACT"
+                        case .vernierCaliper, .dialCaliper: return "JAW CONTACT"
                         }
                     }()
                     Label(contactTitle, systemImage: "dot.radiowaves.left.and.right")
@@ -132,7 +135,7 @@ struct ContentView: View {
 
                 Spacer()
 
-                if viewModel.kind != .outside {
+                if viewModel.kind.usesRods {
                     Picker("Rod", selection: $viewModel.extensionRod) {
                         ForEach(ExtensionRod.options(for: viewModel.kind)) { rod in
                             Text(rod.rodName(for: viewModel.system, kind: viewModel.kind)).tag(rod)
@@ -143,7 +146,9 @@ struct ContentView: View {
                     .frame(width: 200)
                     .help(viewModel.kind == .inside ? "Select interchangeable extension rod" : "Select interchangeable depth rod")
                 } else {
-                    Text("Drag or scroll thimble • Hold ⇧ for micro-step • Click lock nut")
+                    Text(viewModel.kind.isCaliper
+                         ? "Drag slider horizontally or scroll • Hold ⇧ for fine step • Click lock screw"
+                         : "Drag or scroll thimble • Hold ⇧ for micro-step • Click lock nut")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -178,9 +183,17 @@ struct ContentView: View {
 
     private var controlsBar: some View {
         let spec = viewModel.spec
-        let revLabel = spec.system == .metric ? "0.5 mm" : "0.025\""
-        let divLabel = spec.system == .metric ? "0.01 mm" : "0.001\""
-        let vernierLabel = spec.system == .metric ? "0.001 mm" : "0.0001\""
+        let isCal = spec.kind.isCaliper
+        let coarseTitle: String = isCal
+            ? (spec.system == .metric ? "Beam (1.0 mm)" : "Beam (0.100\")")
+            : (spec.system == .metric ? "1 Rev (0.5 mm)" : "1 Rev (0.025\")")
+        let medTitle: String = isCal
+            ? (spec.system == .metric ? "Step (0.10 mm)" : (spec.kind == .vernierCaliper ? "Step (0.005\")" : "Step (0.010\")"))
+            : (spec.system == .metric ? "Thimble (0.01 mm)" : "Thimble (0.001\")")
+        let fineTitle: String = isCal
+            ? "Fine (\(spec.resolutionBadge))"
+            : (spec.system == .metric ? "Vernier (0.001 mm)" : "Vernier (0.0001\")")
+        let showFineGroup = isCal || spec.scaleType == .vernier
         let minSliderLabel = spec.formatTotal(totalRawUnits: spec.minTotalRawUnits)
         let maxSliderLabel = spec.formatTotal(totalRawUnits: spec.maxTotalRawUnits)
 
@@ -205,20 +218,20 @@ struct ContentView: View {
             }
 
             HStack(spacing: 10) {
-                stepGroup(title: "1 Rev (\(revLabel))") {
+                stepGroup(title: coarseTitle) {
                     viewModel.stepByRevolutions(-1)
                 } onPlus: {
                     viewModel.stepByRevolutions(1)
                 }
 
-                stepGroup(title: "Thimble (\(divLabel))") {
+                stepGroup(title: medTitle) {
                     viewModel.stepByThimbleDivisions(-1)
                 } onPlus: {
                     viewModel.stepByThimbleDivisions(1)
                 }
 
-                if spec.scaleType == .vernier {
-                    stepGroup(title: "Vernier (\(vernierLabel))", accent: .orange) {
+                if showFineGroup {
+                    stepGroup(title: fineTitle, accent: .orange) {
                         viewModel.stepByFinestUnit(-1)
                     } onPlus: {
                         viewModel.stepByFinestUnit(1)
@@ -244,12 +257,12 @@ struct ContentView: View {
                     }
                 }
 
-                Button(viewModel.kind == .outside ? "Zero" : (viewModel.kind == .depth ? "Flush" : "Min")) {
+                Button(viewModel.kind == .depth ? "Flush" : (viewModel.kind == .inside ? "Min" : "Zero")) {
                     viewModel.zeroMicrometer()
                 }
                 .controlSize(.small)
                 .disabled(viewModel.isLocked)
-                .help(viewModel.kind == .outside ? "Reset spindle to zero (⌘0)" : "Retract micrometer head to minimum (⌘0)")
+                .help("Reset measurement to minimum (⌘0)")
             }
         }
         .padding(12)

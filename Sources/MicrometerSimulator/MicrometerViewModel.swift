@@ -16,6 +16,15 @@ final class MicrometerViewModel {
             if activeWorkpiece?.kind != kind {
                 activeWorkpiece = nil
             }
+            // Sensible default opening when switching between micrometers and 150 mm / 6" calipers
+            if oldValue.isCaliper != kind.isCaliper {
+                if kind.isCaliper {
+                    rawUnits = system == .metric ? 34_680 : 13_680
+                } else {
+                    rawUnits = system == .metric ? 12_347 : 3_749
+                }
+            }
+            rawUnits = spec.clampAndSnap(rawUnits)
             if isPracticeActive {
                 startNewPracticeQuestion()
             }
@@ -42,7 +51,7 @@ final class MicrometerViewModel {
     var extensionRod: ExtensionRod = ExtensionRod(index: 0) {
         didSet {
             guard oldValue != extensionRod else { return }
-            if let wp = activeWorkpiece, kind != .outside {
+            if let wp = activeWorkpiece, kind.usesRods {
                 let total = spec.totalRawUnits(fromMillimeters: wp.thicknessMm)
                 if total < spec.minTotalRawUnits || total > spec.maxTotalRawUnits {
                     activeWorkpiece = nil
@@ -101,14 +110,16 @@ final class MicrometerViewModel {
 
     /// Head-travel raw unit position where the measuring face makes contact with the active workpiece, bore wall, or hole floor.
     var workpieceStopRawUnits: Int {
-        guard let workpiece = activeWorkpiece else { return kind == .outside ? 0 : spec.maxRawUnits }
+        guard let workpiece = activeWorkpiece else {
+            return (kind == .outside || kind.isCaliper) ? 0 : spec.maxRawUnits
+        }
         return spec.rawUnits(fromMillimeters: workpiece.thicknessMm)
     }
 
     var isClampedOnWorkpiece: Bool {
         guard activeWorkpiece != nil else { return false }
         switch kind {
-        case .outside:
+        case .outside, .vernierCaliper, .dialCaliper:
             return rawUnits <= workpieceStopRawUnits
         case .inside, .depth:
             return rawUnits >= workpieceStopRawUnits
@@ -139,7 +150,7 @@ final class MicrometerViewModel {
         let oldSpec = MicrometerSpec(kind: kind, system: oldSystem, scaleType: scaleType, extensionRod: extensionRod)
         let mm = oldSpec.millimeters(fromRawUnits: rawUnits)
 
-        if kind != .outside {
+        if kind.usesRods {
             let bestRod = MicrometerSpec.bestExtensionRod(forMillimeters: mm, system: newSystem, kind: kind)
             extensionRod = bestRod
         }
@@ -150,7 +161,7 @@ final class MicrometerViewModel {
         if let wp = activeWorkpiece {
             let stop = newSpec.rawUnits(fromMillimeters: wp.thicknessMm)
             switch kind {
-            case .outside:
+            case .outside, .vernierCaliper, .dialCaliper:
                 rawUnits = max(converted, stop)
             case .inside, .depth:
                 rawUnits = min(converted, stop)
@@ -174,7 +185,7 @@ final class MicrometerViewModel {
         if activeWorkpiece != nil {
             let stop = workpieceStopRawUnits
             switch kind {
-            case .outside:
+            case .outside, .vernierCaliper, .dialCaliper:
                 if snapped <= stop {
                     let changed = rawUnits != stop
                     rawUnits = stop
@@ -260,7 +271,7 @@ final class MicrometerViewModel {
             return
         }
 
-        if kind != .outside {
+        if kind.usesRods {
             let bestRod = MicrometerSpec.bestExtensionRod(forMillimeters: workpiece.thicknessMm, system: system, kind: kind)
             if extensionRod != bestRod {
                 extensionRod = bestRod
@@ -271,8 +282,8 @@ final class MicrometerViewModel {
         let stop = spec.rawUnits(fromMillimeters: workpiece.thicknessMm)
 
         switch kind {
-        case .outside:
-            let clearance = min(spec.maxRawUnits, stop + spec.rawUnitsPerRevolution * 3)
+        case .outside, .vernierCaliper, .dialCaliper:
+            let clearance = min(spec.maxRawUnits, stop + spec.rawUnitsPerRevolution * (kind.isCaliper ? 8 : 3))
             if rawUnits <= stop {
                 rawUnits = clearance
             }
@@ -305,7 +316,7 @@ final class MicrometerViewModel {
 
         guard let value = Double(cleaned) else { return }
 
-        if kind != .outside {
+        if kind.usesRods {
             let mm = system == .metric ? value : value * 25.4
             let bestRod = MicrometerSpec.bestExtensionRod(forMillimeters: mm, system: system, kind: kind)
             if extensionRod != bestRod {
@@ -342,7 +353,7 @@ final class MicrometerViewModel {
         let maxRaw = Int(Double(spec.maxRawUnits) * 0.92)
         var candidate = spec.clampAndSnap(Int.random(in: minRaw...maxRaw))
 
-        if scaleType == .vernier && candidate % 10 == 0 && Int.random(in: 0..<100) < 85 {
+        if kind.isMicrometer && scaleType == .vernier && candidate % 10 == 0 && Int.random(in: 0..<100) < 85 {
             candidate = spec.clampAndSnap(candidate + Int.random(in: 1...9))
         }
 
@@ -352,7 +363,7 @@ final class MicrometerViewModel {
         case .readScale:
             let partName: String
             switch kind {
-            case .outside: partName = "Mystery Part"
+            case .outside, .vernierCaliper, .dialCaliper: partName = "Mystery Part"
             case .inside: partName = "Mystery Bore"
             case .depth: partName = "Mystery Blind Hole"
             }

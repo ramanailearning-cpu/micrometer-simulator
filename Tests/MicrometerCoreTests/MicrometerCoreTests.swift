@@ -189,6 +189,74 @@ struct MicrometerCoreTests {
         #expect(quizForgotRod.errorRawUnits == -50_000)
     }
 
+    @Test("Vernier Caliper Metric (0.02 mm) & Imperial (0.001 in) exact vernier collinearity")
+    func vernierCaliperAlignment() {
+        // Metric Vernier Caliper (0–150 mm, 0.02 mm resolution, 50 vernier divs spanning 49 mm)
+        let mv = MicrometerSpec(kind: .vernierCaliper, system: .metric)
+        #expect(mv.maxRawUnits == 150_000)
+        #expect(mv.stepRawUnits == 20)
+        #expect(mv.rangeBadge == "0–150 mm")
+        #expect(mv.resolutionBadge == "0.02 mm")
+
+        let mb = ReadingBreakdown(spec: mv, rawUnits: 34_680)
+        #expect(mb.sleeveMajorCount == 34)
+        #expect(mb.vernierDivision == 34) // 34 * 0.02 = 0.68 mm
+        #expect(mb.coincidingThimbleMark == 68) // 34 + 34 = 68 mm on main beam!
+        #expect(mb.formattedTotal == "34.68 mm")
+        #expect(abs(mb.caliperVernierMarkPosition(index: mb.vernierDivision) - 68.0) < 1e-9)
+
+        // Verify ALL 50 vernier divisions align with an exact integer mm mark on the main beam
+        for k in 0..<50 {
+            let br = ReadingBreakdown(spec: mv, rawUnits: 27_000 + k * 20)
+            let vPos = br.caliperVernierMarkPosition(index: k)
+            let beamPos = Double(br.coincidingThimbleMark)
+            #expect(abs(vPos - beamPos) < 1e-9, "Metric vernier caliper div \(k) mismatch: \(vPos) vs \(beamPos)")
+        }
+
+        // Imperial Vernier Caliper (0–6", 0.001" resolution, 25 vernier divs spanning 1.225" = 49 × 0.025")
+        let iv = MicrometerSpec(kind: .vernierCaliper, system: .imperial)
+        #expect(iv.maxRawUnits == 60_000)
+        #expect(iv.stepRawUnits == 10)
+        #expect(iv.rangeBadge == "0–6\"")
+        #expect(iv.resolutionBadge == "0.001\"")
+
+        let ib = ReadingBreakdown(spec: iv, rawUnits: 13_680) // 1.368"
+        #expect(ib.sleeveMajorCount == 1)
+        #expect(ib.sleeveMinorCount == 3 * 4 + 2) // 0.350" = 14 × 0.025"
+        #expect(ib.vernierDivision == 18) // +0.018"
+        #expect(ib.formattedTotal == "1.368\"")
+        let alignedBeamInch = Double(ib.coincidingThimbleMark) * 0.025
+        #expect(abs(ib.caliperVernierMarkPosition(index: 18) - alignedBeamInch) < 1e-9)
+
+        for k in 0..<25 {
+            let br = ReadingBreakdown(spec: iv, rawUnits: 21_250 + k * 10)
+            let vPos = br.caliperVernierMarkPosition(index: k)
+            let beamPos = Double(br.coincidingThimbleMark) * 0.025
+            #expect(abs(vPos - beamPos) < 1e-9, "Imperial vernier caliper div \(k) mismatch: \(vPos) vs \(beamPos)")
+        }
+    }
+
+    @Test("Dial Caliper Metric (0.01 mm, 1 mm/rev) & Imperial (0.001 in, 0.100 in/rev)")
+    func dialCaliperBreakdowns() {
+        let md = MicrometerSpec(kind: .dialCaliper, system: .metric)
+        #expect(md.resolutionBadge == "0.01 mm")
+        let mb = ReadingBreakdown(spec: md, rawUnits: 48_640)
+        #expect(mb.sleeveMajorCount == 48)
+        #expect(mb.thimbleDivision == 64)
+        #expect(mb.formattedTotal == "48.64 mm")
+
+        let id = MicrometerSpec(kind: .dialCaliper, system: .imperial)
+        #expect(id.resolutionBadge == "0.001\"")
+        let ib = ReadingBreakdown(spec: id, rawUnits: 23_680) // 2.368"
+        #expect(ib.sleeveMajorCount == 2)
+        #expect(ib.sleeveMinorCount == 3)
+        #expect(ib.thimbleDivision == 68)
+        #expect(ib.formattedTotal == "2.368\"")
+
+        #expect(QuizEvaluation.evaluate(userInput: "48.64 mm", expectedRawUnits: 48_640, spec: md).isCorrect)
+        #expect(QuizEvaluation.evaluate(userInput: "2.368\"", expectedRawUnits: 23_680, spec: id).isCorrect)
+    }
+
     @Test("Quiz evaluation grades outside and inside readings accurately")
     func quizEvaluation() {
         let metricVernier = MicrometerSpec(kind: .outside, system: .metric, scaleType: .vernier)

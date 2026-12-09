@@ -15,7 +15,7 @@ struct InspectorSidebarView: View {
                 readoutCard
                 breakdownCard
 
-                if viewModel.kind != .outside {
+                if viewModel.kind.usesRods {
                     extensionRodCard
                 }
 
@@ -43,6 +43,8 @@ struct InspectorSidebarView: View {
                     case .outside: return "OUTSIDE MEASUREMENT"
                     case .inside: return "INSIDE BORE DIAMETER"
                     case .depth: return "DEPTH MEASUREMENT"
+                    case .vernierCaliper: return "VERNIER CALIPER READING"
+                    case .dialCaliper: return "DIAL CALIPER READING"
                     }
                 }()
                 Text(heading)
@@ -89,6 +91,7 @@ struct InspectorSidebarView: View {
                                 case .outside: return "Contact"
                                 case .inside: return "Bore Contact"
                                 case .depth: return "Bottom Contact"
+                                case .vernierCaliper, .dialCaliper: return "Jaw Contact"
                                 }
                             }()
                             Label(cLabel, systemImage: "checkmark.circle.fill")
@@ -224,7 +227,7 @@ struct InspectorSidebarView: View {
         let presets = Workpiece.presets(for: kind)
         let cardTitle: String = {
             switch kind {
-            case .outside: return "WORKPIECE / GAGE PART"
+            case .outside, .vernierCaliper, .dialCaliper: return "WORKPIECE / GAGE PART"
             case .inside: return "INTERNAL BORE / RING GAGE"
             case .depth: return "BLIND HOLE / STEP BLOCK"
             }
@@ -234,18 +237,19 @@ struct InspectorSidebarView: View {
             case .outside: return "None (Free Spindle)"
             case .inside: return "None (Free Head)"
             case .depth: return "None (Free Depth Rod)"
+            case .vernierCaliper, .dialCaliper: return "None (Free Jaws)"
             }
         }()
         let mysteryTitle: String = {
             switch kind {
-            case .outside: return "Random Mystery Part"
+            case .outside, .vernierCaliper, .dialCaliper: return "Random Mystery Part"
             case .inside: return "Random Mystery Bore"
             case .depth: return "Random Mystery Depth"
             }
         }()
         let placeholderTitle: String = {
             switch kind {
-            case .outside: return "Insert Sample Part…"
+            case .outside, .vernierCaliper, .dialCaliper: return "Insert Sample Part…"
             case .inside: return "Insert Ring Gage / Bore…"
             case .depth: return "Place Blind Hole / Step…"
             }
@@ -255,11 +259,12 @@ struct InspectorSidebarView: View {
             case .outside: return "Clamp Ratchet to Part"
             case .inside: return "Expand to Bore Wall"
             case .depth: return "Plunge Rod to Bottom"
+            case .vernierCaliper, .dialCaliper: return "Close Jaws onto Part"
             }
         }()
         let clampIcon: String = {
             switch kind {
-            case .outside: return "arrow.right.to.line.compact"
+            case .outside, .vernierCaliper, .dialCaliper: return "arrow.right.to.line.compact"
             case .inside: return "arrow.left.and.right.circle"
             case .depth: return "arrow.left.to.line.compact"
             }
@@ -325,6 +330,8 @@ struct InspectorSidebarView: View {
                         case .outside: return "Close the spindle until the ratchet stops, then read the micrometer scale!"
                         case .inside: return "Expand outward until both tips touch the bore walls, then read Base + Rod + Scale!"
                         case .depth: return "Plunge the depth rod until it contacts the floor, then read Rod Offset + Covered Reversed Scale!"
+                        case .vernierCaliper: return "Slide the jaws snugly onto the part, then read the main beam + coinciding vernier line!"
+                        case .dialCaliper: return "Slide the jaws snugly onto the part, then read the main beam edge + dial needle!"
                         }
                     }()
                     Text(hint)
@@ -379,6 +386,10 @@ struct InspectorSidebarView: View {
                         return "Remember to include Base + Rod (\(viewModel.spec.formatTotal(totalRawUnits: viewModel.spec.baseOffsetRawUnits)))!"
                     case .depth:
                         return "Reversed scale! Read the last COVERED mark + Rod Offset (\(viewModel.spec.formatTotal(totalRawUnits: viewModel.spec.baseOffsetRawUnits))) + thimble\(viewModel.scaleType == .vernier ? " + vernier" : "")."
+                    case .vernierCaliper:
+                        return "Read the main beam at the Vernier 0-mark, then add the exact coinciding Vernier line!"
+                    case .dialCaliper:
+                        return "Read the last passed beam division at the slider edge, then add the dial needle reading!"
                     }
                 }()
                 Text(extra)
@@ -455,39 +466,55 @@ struct InspectorSidebarView: View {
     // MARK: - Quick Reading Reference Card
 
     private var howToReadCard: some View {
-        let basePrefix: String = {
+        let instructionText: String = {
             switch viewModel.kind {
-            case .outside:
-                return ""
-            case .inside:
-                return "0. Start with Base Head + Extension Rod (\(viewModel.spec.formatTotal(totalRawUnits: viewModel.spec.baseOffsetRawUnits))).\n"
-            case .depth:
-                return "0. REVERSED SCALE: Start with Depth Rod Offset (\(viewModel.spec.formatTotal(totalRawUnits: viewModel.spec.baseOffsetRawUnits))), and read marks COVERED by the thimble (0 → max from right to left).\n"
+            case .vernierCaliper:
+                if viewModel.system == .metric {
+                    return "1. Read the last whole millimeter mark on the main beam to the LEFT of the Vernier 0-line.\n2. Scan the 50-division Vernier scale (0–10) to find the single mark aligned collinearly with a beam line.\n3. Add that Vernier division (each small tick = 0.02 mm; numbered ticks = 0.10 mm)."
+                } else {
+                    return "1. Read whole inches, 0.100\" tenths, and 0.025\" subdivisions to the LEFT of the Vernier 0-line.\n2. Scan the 25-division Vernier scale (0–25) to find the exact mark aligned with a beam line.\n3. Add that Vernier number × 0.001\"."
+                }
+            case .dialCaliper:
+                if viewModel.system == .metric {
+                    return "1. Read the last whole millimeter mark exposed to the LEFT of the slider reference edge.\n2. Read the circular dial needle (0–100; 1 full turn = 1.00 mm, each tick = 0.01 mm).\n3. Add Beam mm + Dial (× 0.01 mm)."
+                } else {
+                    return "1. Read whole inches and 0.100\" tenths exposed to the LEFT of the slider reference edge.\n2. Read the circular dial needle (0–100; 1 full turn = 0.100\", each tick = 0.001\").\n3. Add Beam + Dial (× 0.001\")."
+                }
+            case .outside, .inside, .depth:
+                let basePrefix: String = {
+                    switch viewModel.kind {
+                    case .inside:
+                        return "0. Start with Base Head + Extension Rod (\(viewModel.spec.formatTotal(totalRawUnits: viewModel.spec.baseOffsetRawUnits))).\n"
+                    case .depth:
+                        return "0. REVERSED SCALE: Start with Depth Rod Offset (\(viewModel.spec.formatTotal(totalRawUnits: viewModel.spec.baseOffsetRawUnits))), and read marks COVERED by the thimble (0 → max from right to left).\n"
+                    default:
+                        return ""
+                    }
+                }()
+                switch (viewModel.system, viewModel.scaleType) {
+                case (.metric, .standard):
+                    return "\(basePrefix)1. Read whole millimeters (1 mm) on the sleeve.\n2. Check if a 0.5 mm mark is present.\n3. Read the thimble line aligned with the datum (× 0.01 mm) and sum."
+                case (.metric, .vernier):
+                    return "\(basePrefix)1. Read whole mm and 0.5 mm marks below the datum line.\n2. Read the thimble mark at or just below the datum (× 0.01 mm).\n3. Find which upper Vernier line (0–9) aligns collinearly with ANY thimble line (× 0.001 mm)."
+                case (.imperial, .standard):
+                    return "\(basePrefix)1. Read numbered major divisions on the sleeve (each = 0.100\").\n2. Count minor subdivisions past it (each = 0.025\").\n3. Add the thimble graduation aligned with the datum (each = 0.001\")."
+                case (.imperial, .vernier):
+                    return "\(basePrefix)1. Read major (0.100\") and minor (0.025\") marks below the datum.\n2. Read the thimble line at or just below the datum (× 0.001\").\n3. Find which upper Vernier line (0–9) aligns collinearly with ANY thimble line (× 0.0001\")."
+                }
             }
         }()
 
         return VStack(alignment: .leading, spacing: 6) {
-            Text("HOW TO READ THIS MICROMETER")
+            Text("HOW TO READ THIS INSTRUMENT")
                 .font(.system(size: 10.5, weight: .bold))
                 .foregroundStyle(.secondary)
                 .tracking(0.6)
 
-            Group {
-                switch (viewModel.system, viewModel.scaleType) {
-                case (.metric, .standard):
-                    Text("\(basePrefix)1. Read whole millimeters (1 mm) visible on the upper sleeve.\n2. Check if a 0.5 mm mark is visible below the datum line past that whole mm.\n3. Read the thimble line aligned with the datum (× 0.01 mm) and sum.")
-                case (.metric, .vernier):
-                    Text("\(basePrefix)1. Read the whole mm and 0.5 mm marks visible below the datum line.\n2. Read the thimble mark at or just below the datum line (× 0.01 mm).\n3. Find which upper Vernier line (0–9) aligns collinearly with ANY thimble line (× 0.001 mm).")
-                case (.imperial, .standard):
-                    Text("\(basePrefix)1. Read numbered major divisions on the sleeve (each = 0.100\").\n2. Count uncovered minor subdivisions past it (each = 0.025\").\n3. Add the thimble graduation aligned with the datum (each = 0.001\").")
-                case (.imperial, .vernier):
-                    Text("\(basePrefix)1. Read major (0.100\") and minor (0.025\") marks visible below the datum.\n2. Read the thimble line at or just below the datum (× 0.001\").\n3. Find which upper Vernier line (0–9) aligns collinearly with ANY thimble line (× 0.0001\").")
-                }
-            }
-            .font(.system(size: 11.5))
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .lineSpacing(2)
+            Text(instructionText)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(2)
         }
         .padding(12)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))

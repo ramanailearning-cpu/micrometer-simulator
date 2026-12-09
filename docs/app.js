@@ -93,14 +93,14 @@
   }
 
   function getWorkpieceStop() {
-    if (!state.activeWorkpiece) return state.kind === 'outside' ? 0 : state.spec.maxRawUnits;
+    if (!state.activeWorkpiece) return (state.kind === 'outside' || Core.isCaliperKind(state.kind)) ? 0 : state.spec.maxRawUnits;
     return state.spec.rawUnitsFromMillimeters(state.activeWorkpiece.thicknessMm);
   }
 
   function isClamped() {
     if (!state.activeWorkpiece) return false;
     const stop = getWorkpieceStop();
-    return state.kind === 'outside' ? state.rawUnits <= stop : state.rawUnits >= stop;
+    return (state.kind === 'outside' || Core.isCaliperKind(state.kind)) ? state.rawUnits <= stop : state.rawUnits >= stop;
   }
 
   function pulseLockWarning() {
@@ -131,7 +131,7 @@
     const snapped = state.spec.clampAndSnap(newVal);
     if (state.activeWorkpiece) {
       const stop = getWorkpieceStop();
-      if (state.kind === 'outside' && snapped <= stop) {
+      if ((state.kind === 'outside' || Core.isCaliperKind(state.kind)) && snapped <= stop) {
         const changed = state.rawUnits !== stop;
         state.rawUnits = stop;
         if (newVal < stop || changed) pulseRatchetContact();
@@ -168,11 +168,18 @@
 
   function setKind(newKind) {
     if (state.kind === newKind) return;
+    const wasCal = Core.isCaliperKind(state.kind);
+    const nowCal = Core.isCaliperKind(newKind);
     state.kind = newKind;
     const maxIdx = newKind === 'depth' ? 5 : newKind === 'inside' ? 4 : 0;
     if (state.rodIndex > maxIdx) state.rodIndex = 0;
     if (state.activeWorkpiece && state.activeWorkpiece.kind !== newKind) {
       state.activeWorkpiece = null;
+    }
+    if (wasCal !== nowCal) {
+      state.rawUnits = nowCal
+        ? (state.system === 'metric' ? 34680 : 13680)
+        : (state.system === 'metric' ? 12347 : 3749);
     }
     recompute();
     if (state.isPracticeActive) startNewPracticeQuestion();
@@ -183,14 +190,15 @@
     if (state.system === newSystem) return;
     const mm = state.spec.millimetersFromHead(state.rawUnits);
     state.system = newSystem;
-    if (state.kind !== 'outside') {
+    if (Core.usesRodsKind(state.kind)) {
       state.rodIndex = Core.MicrometerSpec.bestExtensionRodIndex(mm, newSystem, state.kind);
     }
     recompute();
     const converted = state.spec.rawUnitsFromMillimeters(mm);
     if (state.activeWorkpiece) {
       const stop = getWorkpieceStop();
-      state.rawUnits = state.kind === 'outside' ? Math.max(converted, stop) : Math.min(converted, stop);
+      const lowerStop = state.kind === 'outside' || Core.isCaliperKind(state.kind);
+      state.rawUnits = lowerStop ? Math.max(converted, stop) : Math.min(converted, stop);
     } else {
       state.rawUnits = converted;
     }
@@ -212,7 +220,7 @@
     if (state.rodIndex === idx) return;
     state.rodIndex = idx;
     recompute();
-    if (state.activeWorkpiece && state.kind !== 'outside') {
+    if (state.activeWorkpiece && Core.usesRodsKind(state.kind)) {
       const total = state.spec.totalRawUnitsFromMillimeters(state.activeWorkpiece.thicknessMm);
       if (total < state.spec.minTotalRawUnits || total > state.spec.maxTotalRawUnits) {
         state.activeWorkpiece = null;
@@ -230,14 +238,15 @@
       renderAll();
       return;
     }
-    if (state.kind !== 'outside') {
+    if (Core.usesRodsKind(state.kind)) {
       state.rodIndex = Core.MicrometerSpec.bestExtensionRodIndex(wp.thicknessMm, state.system, state.kind);
       recompute();
     }
     state.activeWorkpiece = wp;
     const stop = getWorkpieceStop();
-    if (state.kind === 'outside') {
-      const clearance = Math.min(state.spec.maxRawUnits, stop + state.spec.rawUnitsPerRevolution * 3);
+    if (state.kind === 'outside' || Core.isCaliperKind(state.kind)) {
+      const mult = Core.isCaliperKind(state.kind) ? 8 : 3;
+      const clearance = Math.min(state.spec.maxRawUnits, stop + state.spec.rawUnitsPerRevolution * mult);
       if (state.rawUnits <= stop) state.rawUnits = clearance;
     } else {
       const clearance = Math.max(0, stop - state.spec.rawUnitsPerRevolution * 3);
@@ -285,7 +294,7 @@
     const val = Number(cleaned);
     if (!cleaned || !Number.isFinite(val)) return;
 
-    if (state.kind !== 'outside') {
+    if (Core.usesRodsKind(state.kind)) {
       const mm = state.system === 'metric' ? val : val * 25.4;
       state.rodIndex = Core.MicrometerSpec.bestExtensionRodIndex(mm, state.system, state.kind);
       recompute();
@@ -306,7 +315,7 @@
     const minRaw = Math.floor(state.spec.maxRawUnits * 0.08);
     const maxRaw = Math.floor(state.spec.maxRawUnits * 0.92);
     let candidate = state.spec.clampAndSnap(minRaw + Math.floor(Math.random() * (maxRaw - minRaw + 1)));
-    if (state.scaleType === 'vernier' && candidate % 10 === 0 && Math.random() < 0.85) {
+    if (state.spec.isMicrometer && state.scaleType === 'vernier' && candidate % 10 === 0 && Math.random() < 0.85) {
       candidate = state.spec.clampAndSnap(candidate + 1 + Math.floor(Math.random() * 9));
     }
     state.practiceTargetRawUnits = candidate;
@@ -315,7 +324,7 @@
       const mats = ['steel', 'brass', 'copper', 'anodizedAluminum'];
       state.activeWorkpiece = {
         id: 'quiz-mystery',
-        name: state.kind === 'outside' ? 'Mystery Part' : state.kind === 'inside' ? 'Mystery Bore' : 'Mystery Blind Hole',
+        name: state.kind === 'inside' ? 'Mystery Bore' : state.kind === 'depth' ? 'Mystery Blind Hole' : 'Mystery Part',
         thicknessMm: state.spec.millimetersFromHead(candidate),
         material: mats[Math.floor(Math.random() * mats.length)],
         kind: state.kind,
@@ -389,9 +398,19 @@
 
     const presets = Core.presetsForKind(state.kind);
     const noneLabel =
-      state.kind === 'outside' ? 'None (Free Spindle)' : state.kind === 'inside' ? 'None (Free Head)' : 'None (Free Depth Rod)';
+      state.kind === 'inside'
+        ? 'None (Free Head)'
+        : state.kind === 'depth'
+        ? 'None (Free Depth Rod)'
+        : Core.isCaliperKind(state.kind)
+        ? 'None (Free Jaws)'
+        : 'None (Free Spindle)';
     const mysteryLabel =
-      state.kind === 'outside' ? '🎲 Random Mystery Part' : state.kind === 'inside' ? '🎲 Random Mystery Bore' : '🎲 Random Mystery Depth';
+      state.kind === 'inside'
+        ? '🎲 Random Mystery Bore'
+        : state.kind === 'depth'
+        ? '🎲 Random Mystery Depth'
+        : '🎲 Random Mystery Part';
     const curId = state.activeWorkpiece ? (state.activeWorkpiece.isMystery ? '__mystery__' : state.activeWorkpiece.id) : '';
     const partOpts = [
       `<option value="" ${curId === '' ? 'selected' : ''}>${noneLabel}</option>`,
@@ -410,8 +429,11 @@
     el('btnKindOutside').classList.toggle('active', state.kind === 'outside');
     el('btnKindInside').classList.toggle('active', state.kind === 'inside');
     el('btnKindDepth').classList.toggle('active', state.kind === 'depth');
+    el('btnKindVernierCal').classList.toggle('active', state.kind === 'vernierCaliper');
+    el('btnKindDialCal').classList.toggle('active', state.kind === 'dialCaliper');
     el('btnSysMetric').classList.toggle('active', state.system === 'metric');
     el('btnSysImperial').classList.toggle('active', state.system === 'imperial');
+    el('scaleSegmented').classList.toggle('hidden', spec.isCaliper);
     el('btnScaleStandard').classList.toggle('active', state.scaleType === 'standard');
     el('btnScaleVernier').classList.toggle('active', state.scaleType === 'vernier');
 
@@ -433,17 +455,33 @@
       badge.className = 'pill pill-red';
     } else if (clamped) {
       badge.textContent =
-        state.kind === 'outside' ? 'RATCHET CONTACT' : state.kind === 'inside' ? 'BORE WALL CONTACT' : 'BOTTOM CONTACT';
+        state.kind === 'outside'
+          ? 'RATCHET CONTACT'
+          : state.kind === 'inside'
+          ? 'BORE WALL CONTACT'
+          : state.kind === 'depth'
+          ? 'BOTTOM CONTACT'
+          : 'JAW CONTACT';
       badge.className = 'pill pill-orange';
     } else {
       badge.className = 'pill hidden';
     }
 
-    el('dragHint').classList.toggle('hidden', state.kind !== 'outside');
-    el('rodSelectHeader').classList.toggle('hidden', state.kind === 'outside');
+    el('dragHint').classList.toggle('hidden', spec.usesRods);
+    el('dragHint').textContent = spec.isCaliper
+      ? 'Drag slider horizontally or scroll • Hold Shift / Micro for fine step'
+      : 'Drag or scroll thimble • Hold Shift / Micro for 0.001 step';
+    el('rodSelectHeader').classList.toggle('hidden', !spec.usesRods);
 
     // Loupe visibility & HUD badges
     el('loupeContainer').classList.toggle('hidden', !state.showLoupe);
+    el('loupeTitleBadge').textContent =
+      spec.kind === 'vernierCaliper'
+        ? '🔍 Magnified Vernier Scale Loupe'
+        : spec.kind === 'dialCaliper'
+        ? '🔍 Magnified Beam & Dial Loupe'
+        : '🔍 3.5× Optical Scale Loupe';
+
     const baseBadge = el('loupeBaseBadge');
     if (spec.kind === 'inside') {
       baseBadge.textContent = `Base + Rod: ${spec.formatTotal(spec.baseOffsetRawUnits)}`;
@@ -456,13 +494,31 @@
     }
 
     const vernierBadge = el('loupeVernierBadge');
-    if (state.showAlignmentGuides && !state.effectiveReadoutHidden && spec.scaleType === 'vernier') {
-      const addStr =
-        spec.system === 'metric'
-          ? `+0.00${breakdown.vernierDivision} mm`
-          : `+0.000${breakdown.vernierDivision}"`;
-      vernierBadge.textContent = `Vernier ${breakdown.vernierDivision} ↔ Thimble ${breakdown.coincidingThimbleMark} (${addStr})`;
-      vernierBadge.classList.remove('hidden');
+    if (state.showAlignmentGuides && !state.effectiveReadoutHidden) {
+      if (spec.kind === 'vernierCaliper') {
+        const addStr =
+          spec.system === 'metric'
+            ? `+${(breakdown.vernierDivision * 0.02).toFixed(2)} mm`
+            : `+${(breakdown.vernierDivision * 0.001).toFixed(3)}"`;
+        vernierBadge.textContent = `Vernier Align: Div ${breakdown.vernierDivision} (${addStr})`;
+        vernierBadge.classList.remove('hidden');
+      } else if (spec.kind === 'dialCaliper') {
+        const addStr =
+          spec.system === 'metric'
+            ? `+${(breakdown.thimbleDivision * 0.01).toFixed(2)} mm`
+            : `+${(breakdown.thimbleDivision * 0.001).toFixed(3)}"`;
+        vernierBadge.textContent = `Dial: ${breakdown.thimbleDivision} (${addStr})`;
+        vernierBadge.classList.remove('hidden');
+      } else if (spec.scaleType === 'vernier') {
+        const addStr =
+          spec.system === 'metric'
+            ? `+0.00${breakdown.vernierDivision} mm`
+            : `+0.000${breakdown.vernierDivision}"`;
+        vernierBadge.textContent = `Vernier ${breakdown.vernierDivision} ↔ Thimble ${breakdown.coincidingThimbleMark} (${addStr})`;
+        vernierBadge.classList.remove('hidden');
+      } else {
+        vernierBadge.classList.add('hidden');
+      }
     } else {
       vernierBadge.classList.add('hidden');
     }
@@ -476,20 +532,34 @@
 
     el('sliderMinLabel').textContent = spec.formatTotal(spec.minTotalRawUnits);
     el('sliderMaxLabel').textContent = spec.formatTotal(spec.maxTotalRawUnits);
-    el('revStepLabel').textContent = `1 Rev (${spec.system === 'metric' ? '0.5 mm' : '0.025"'})`;
-    el('divStepLabel').textContent = `Thimble (${spec.system === 'metric' ? '0.01 mm' : '0.001"'})`;
-    el('vernierStepLabel').textContent = `Vernier (${spec.system === 'metric' ? '0.001 mm' : '0.0001"'})`;
-    el('vernierStepGroup').classList.toggle('hidden', spec.scaleType !== 'vernier');
+    el('revStepLabel').textContent = spec.isCaliper
+      ? (spec.system === 'metric' ? 'Beam (1.0 mm)' : 'Beam (0.100")')
+      : `1 Rev (${spec.system === 'metric' ? '0.5 mm' : '0.025"'})`;
+    el('divStepLabel').textContent = spec.isCaliper
+      ? (spec.system === 'metric' ? 'Step (0.10 mm)' : spec.kind === 'vernierCaliper' ? 'Step (0.005")' : 'Step (0.010")')
+      : `Thimble (${spec.system === 'metric' ? '0.01 mm' : '0.001"'})`;
+    el('vernierStepLabel').textContent = spec.isCaliper
+      ? `Fine (${spec.resolutionBadge})`
+      : `Vernier (${spec.system === 'metric' ? '0.001 mm' : '0.0001"'})`;
+    el('vernierStepGroup').classList.toggle('hidden', !spec.isCaliper && spec.scaleType !== 'vernier');
 
     ['btnRevMinus', 'btnRevPlus', 'btnDivMinus', 'btnDivPlus', 'btnVernierMinus', 'btnVernierPlus', 'btnDirectSet', 'btnZero'].forEach(
       (id) => { el(id).disabled = state.isLocked; }
     );
-    el('btnZero').textContent = state.kind === 'outside' ? 'Zero' : state.kind === 'depth' ? 'Flush' : 'Min';
+    el('btnZero').textContent = state.kind === 'depth' ? 'Flush' : state.kind === 'inside' ? 'Min' : 'Zero';
     el('jumpGroup').classList.toggle('hidden', state.isPracticeActive && state.practiceKind === 'readScale');
 
     // Readout Card
     el('readoutHeading').textContent =
-      state.kind === 'outside' ? 'Outside Measurement' : state.kind === 'inside' ? 'Inside Bore Diameter' : 'Depth Measurement';
+      state.kind === 'outside'
+        ? 'Outside Measurement'
+        : state.kind === 'inside'
+        ? 'Inside Bore Diameter'
+        : state.kind === 'depth'
+        ? 'Depth Measurement'
+        : state.kind === 'vernierCaliper'
+        ? 'Vernier Caliper Reading'
+        : 'Dial Caliper Reading';
     el('resPill').textContent = spec.resolutionBadge;
     if (state.effectiveReadoutHidden) {
       el('readoutValue').textContent = state.system === 'metric' ? '•••.••• mm' : '•.••••"';
@@ -499,7 +569,13 @@
       el('readoutValue').textContent = breakdown.formattedTotal;
       el('secondaryValue').textContent = `⇄ ${breakdown.formattedSecondary}`;
       el('contactLabel').textContent = clamped
-        ? state.kind === 'outside' ? '✓ Contact' : state.kind === 'inside' ? '✓ Bore Contact' : '✓ Bottom Contact'
+        ? state.kind === 'outside'
+          ? '✓ Contact'
+          : state.kind === 'inside'
+          ? '✓ Bore Contact'
+          : state.kind === 'depth'
+          ? '✓ Bottom Contact'
+          : '✓ Jaw Contact'
         : '';
     }
 
@@ -532,7 +608,7 @@
 
     // Extension / Depth Rod & Workpiece Cards
     populateSelects();
-    el('rodCard').classList.toggle('hidden', state.kind === 'outside');
+    el('rodCard').classList.toggle('hidden', !spec.usesRods);
     el('rodCardHeading').textContent = state.kind === 'depth' ? 'Interchangeable Depth Rods' : 'Extension Rod Set';
     el('rodCardHint').textContent =
       state.kind === 'depth'
@@ -547,7 +623,13 @@
     const clampBtn = el('btnClampPart');
     clampBtn.classList.toggle('hidden', !state.activeWorkpiece);
     clampBtn.textContent =
-      state.kind === 'inside' ? 'Expand to Bore Wall' : state.kind === 'depth' ? 'Plunge Rod to Bottom' : 'Clamp Ratchet to Part';
+      state.kind === 'inside'
+        ? 'Expand to Bore Wall'
+        : state.kind === 'depth'
+        ? 'Plunge Rod to Bottom'
+        : spec.isCaliper
+        ? 'Close Jaws onto Part'
+        : 'Clamp Ratchet to Part';
     clampBtn.disabled = clamped || state.isLocked;
 
     const mHint = el('mysteryHint');
@@ -557,6 +639,10 @@
           ? 'Expand outward until both tips touch the bore walls, then read Base + Rod + Scale!'
           : state.kind === 'depth'
           ? 'Plunge the depth rod until it touches the floor, then read Rod Offset + Covered Reversed Scale!'
+          : state.kind === 'vernierCaliper'
+          ? 'Slide the jaws snugly onto the part, then read the main beam + coinciding vernier line!'
+          : state.kind === 'dialCaliper'
+          ? 'Slide the jaws snugly onto the part, then read the main beam edge + dial needle!'
           : 'Close the spindle until the ratchet stops, then read the micrometer scale!';
       mHint.classList.remove('hidden');
     } else {
@@ -573,13 +659,19 @@
       el('quizDialSection').classList.toggle('hidden', state.practiceKind !== 'dialTarget');
       el('quizUnitLabel').textContent = state.system === 'metric' ? 'mm' : 'in';
 
-      const exHead = state.system === 'metric' ? 12345 : 3748;
+      const exHead = spec.isCaliper
+        ? (state.system === 'metric' ? 34680 : 13680)
+        : (state.system === 'metric' ? 12345 : 3748);
       el('quizInput').placeholder = spec.formatHead(exHead, false);
       el('quizPromptText').textContent =
         state.kind === 'inside'
           ? `Remember to add Base + Rod (${spec.formatTotal(spec.baseOffsetRawUnits)})!`
           : state.kind === 'depth'
           ? `Reversed scale! Read the last COVERED mark + Rod Offset (${spec.formatTotal(spec.baseOffsetRawUnits)}) + thimble${state.scaleType === 'vernier' ? ' + vernier' : ''}.`
+          : state.kind === 'vernierCaliper'
+          ? 'Read the main beam at the Vernier 0-mark, then add the exact coinciding Vernier line!'
+          : state.kind === 'dialCaliper'
+          ? 'Read the last passed beam division at the slider edge, then add the dial needle reading!'
           : `Inspect the sleeve, thimble${state.scaleType === 'vernier' ? ', and vernier lines' : ''} and enter the exact reading:`;
       el('quizTargetDisplay').textContent = spec.formatHead(state.practiceTargetRawUnits);
 
@@ -593,27 +685,41 @@
     }
 
     // How to Read Card
-    const basePrefix =
-      state.kind === 'inside'
-        ? `0. Start with Base Head + Extension Rod (${spec.formatTotal(spec.baseOffsetRawUnits)}).\n`
-        : state.kind === 'depth'
-        ? `0. REVERSED SCALE: Start with Depth Rod Offset (${spec.formatTotal(spec.baseOffsetRawUnits)}), and read marks COVERED by the thimble (0 → max from right to left).\n`
-        : '';
-    let steps;
-    if (state.system === 'metric' && state.scaleType === 'standard') {
-      steps =
-        '1. Read whole millimeters (1 mm) visible on the upper sleeve.\n2. Check if a 0.5 mm mark is visible below the datum line.\n3. Add the thimble mark aligned with the datum (× 0.01 mm).';
-    } else if (state.system === 'metric') {
-      steps =
-        '1. Read whole mm and 0.5 mm marks visible below the datum line.\n2. Read the thimble mark at or just below the datum (× 0.01 mm).\n3. Find which upper Vernier line (0–9) aligns collinearly with ANY thimble line (× 0.001 mm).';
-    } else if (state.scaleType === 'standard') {
-      steps =
-        '1. Read numbered major divisions on the sleeve (each = 0.100").\n2. Count uncovered minor subdivisions past it (each = 0.025").\n3. Add the thimble graduation aligned with the datum (× 0.001").';
+    let howTo;
+    if (state.kind === 'vernierCaliper') {
+      howTo =
+        state.system === 'metric'
+          ? '1. Read the last whole millimeter mark to the LEFT of the Vernier 0-line.\n2. Find the single Vernier mark (0–10) aligned collinearly with a beam line.\n3. Add that Vernier division (each small tick = 0.02 mm; numbered = 0.10 mm).'
+          : '1. Read whole inches, 0.100" tenths, and 0.025" subdivisions LEFT of the Vernier 0-line.\n2. Find the single Vernier mark (0–25) aligned collinearly with a beam line.\n3. Add that Vernier number × 0.001".';
+    } else if (state.kind === 'dialCaliper') {
+      howTo =
+        state.system === 'metric'
+          ? '1. Read the last whole millimeter mark exposed LEFT of the slider reference edge.\n2. Read the circular dial needle (0–100; 1 full turn = 1.00 mm, each tick = 0.01 mm).\n3. Add Beam mm + Dial (× 0.01 mm).'
+          : '1. Read whole inches and 0.100" tenths exposed LEFT of the slider reference edge.\n2. Read the circular dial needle (0–100; 1 full turn = 0.100", each tick = 0.001").\n3. Add Beam + Dial (× 0.001").';
     } else {
-      steps =
-        '1. Read major (0.100") and minor (0.025") marks visible below the datum.\n2. Read the thimble mark at or just below the datum (× 0.001").\n3. Find which upper Vernier line (0–9) aligns collinearly with ANY thimble line (× 0.0001").';
+      const basePrefix =
+        state.kind === 'inside'
+          ? `0. Start with Base Head + Extension Rod (${spec.formatTotal(spec.baseOffsetRawUnits)}).\n`
+          : state.kind === 'depth'
+          ? `0. REVERSED SCALE: Start with Depth Rod Offset (${spec.formatTotal(spec.baseOffsetRawUnits)}), and read marks COVERED by the thimble (0 → max from right to left).\n`
+          : '';
+      let steps;
+      if (state.system === 'metric' && state.scaleType === 'standard') {
+        steps =
+          '1. Read whole millimeters (1 mm) on the sleeve.\n2. Check if a 0.5 mm mark is present.\n3. Add the thimble mark aligned with the datum (× 0.01 mm).';
+      } else if (state.system === 'metric') {
+        steps =
+          '1. Read whole mm and 0.5 mm marks below the datum line.\n2. Read the thimble mark at or just below the datum (× 0.01 mm).\n3. Find which upper Vernier line (0–9) aligns collinearly with ANY thimble line (× 0.001 mm).';
+      } else if (state.scaleType === 'standard') {
+        steps =
+          '1. Read numbered major divisions on the sleeve (each = 0.100").\n2. Count minor subdivisions past it (each = 0.025").\n3. Add the thimble graduation aligned with the datum (× 0.001").';
+      } else {
+        steps =
+          '1. Read major (0.100") and minor (0.025") marks below the datum.\n2. Read the thimble mark at or just below the datum (× 0.001").\n3. Find which upper Vernier line (0–9) aligns collinearly with ANY thimble line (× 0.0001").';
+      }
+      howTo = basePrefix + steps;
     }
-    el('howToReadBody').textContent = basePrefix + steps;
+    el('howToReadBody').textContent = howTo;
 
     renderCanvases();
   }
@@ -628,7 +734,7 @@
       Sound.ensureContext();
       mainCanvas.setPointerCapture(e.pointerId);
       const rect = mainCanvas.getBoundingClientRect();
-      const onLock = Renderer.isPointOnLockNut(e.clientX, e.clientY, rect, state.kind);
+      const onLock = Renderer.isPointOnLockNut(e.clientX, e.clientY, rect, state);
       dragInfo = {
         pointerId: e.pointerId,
         startX: e.clientX,
@@ -656,15 +762,21 @@
       const scale = Math.max(layout.scale, 0.25);
       const micro = e.shiftKey || state.microDragMode;
 
-      const vSens = micro
-        ? state.scaleType === 'vernier' ? 0.22 : 1.0
-        : state.system === 'metric' ? 3.8 : 2.2;
-      const hSens = micro
-        ? state.scaleType === 'vernier' ? 0.5 : 2.0
-        : state.system === 'metric' ? 42.0 : 19.0;
-
-      const signedDx = state.kind === 'depth' ? -dx : dx;
-      const delta = Math.abs(dx) > Math.abs(dy) * 1.4 ? (signedDx * hSens) / scale : (dy * vSens) / scale;
+      let delta;
+      if (state.spec.isCaliper) {
+        const rawPerPx = state.spec.maxRawUnits / 450;
+        const dom = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
+        delta = (dom * rawPerPx * (micro ? 0.06 : 1.0)) / scale;
+      } else {
+        const vSens = micro
+          ? state.scaleType === 'vernier' ? 0.22 : 1.0
+          : state.system === 'metric' ? 3.8 : 2.2;
+        const hSens = micro
+          ? state.scaleType === 'vernier' ? 0.5 : 2.0
+          : state.system === 'metric' ? 42.0 : 19.0;
+        const signedDx = state.kind === 'depth' ? -dx : dx;
+        delta = Math.abs(dx) > Math.abs(dy) * 1.4 ? (signedDx * hSens) / scale : (dy * vSens) / scale;
+      }
       applyContinuousDelta(delta);
     });
 
@@ -686,9 +798,11 @@
         e.preventDefault();
         const dom = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
         const micro = e.shiftKey || e.altKey || state.microDragMode;
-        const mult = micro
-          ? state.scaleType === 'vernier' ? 0.08 : 0.35
-          : state.system === 'metric' ? 1.1 : 0.65;
+        const mult = state.spec.isCaliper
+          ? (micro ? state.spec.stepRawUnits * 0.12 : state.system === 'metric' ? 14 : 6)
+          : (micro
+            ? state.scaleType === 'vernier' ? 0.08 : 0.35
+            : state.system === 'metric' ? 1.1 : 0.65);
         applyContinuousDelta(dom * mult);
       },
       { passive: false }
@@ -696,32 +810,39 @@
 
     // Loupe ultra-fine drag & wheel
     const loupeCanvas = el('loupeCanvas');
-    let loupeDragY = null;
+    let loupeDragPt = null;
     let loupePid = null;
 
     loupeCanvas.addEventListener('pointerdown', (e) => {
       Sound.ensureContext();
       loupeCanvas.setPointerCapture(e.pointerId);
       loupePid = e.pointerId;
-      loupeDragY = e.clientY;
+      loupeDragPt = { x: e.clientX, y: e.clientY };
       state.dragAccumulator = 0;
     });
 
     loupeCanvas.addEventListener('pointermove', (e) => {
-      if (loupePid !== e.pointerId || loupeDragY === null) return;
-      const dy = e.clientY - loupeDragY;
-      loupeDragY = e.clientY;
+      if (loupePid !== e.pointerId || !loupeDragPt) return;
+      const dx = e.clientX - loupeDragPt.x;
+      const dy = e.clientY - loupeDragPt.y;
+      loupeDragPt = { x: e.clientX, y: e.clientY };
       const micro = e.shiftKey || state.microDragMode;
-      const factor = micro
-        ? state.scaleType === 'vernier' ? 0.14 : 0.6
-        : state.scaleType === 'vernier' ? 0.48 : 1.5;
-      applyContinuousDelta(dy * factor);
+      if (state.spec.isCaliper) {
+        const dom = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
+        const factor = micro ? state.spec.stepRawUnits * 0.16 : state.spec.stepRawUnits * 0.85;
+        applyContinuousDelta(dom * factor);
+      } else {
+        const factor = micro
+          ? state.scaleType === 'vernier' ? 0.14 : 0.6
+          : state.scaleType === 'vernier' ? 0.48 : 1.5;
+        applyContinuousDelta(dy * factor);
+      }
     });
 
     function endLoupeDrag(e) {
       if (loupePid !== e.pointerId) return;
       loupePid = null;
-      loupeDragY = null;
+      loupeDragPt = null;
       state.dragAccumulator = 0;
     }
 
@@ -733,10 +854,13 @@
       (e) => {
         e.preventDefault();
         const micro = e.shiftKey || e.altKey || state.microDragMode;
-        const factor = micro
-          ? state.scaleType === 'vernier' ? 0.06 : 0.25
-          : state.scaleType === 'vernier' ? 0.25 : 0.8;
-        applyContinuousDelta(e.deltaY * factor);
+        const dom = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        const factor = state.spec.isCaliper
+          ? (micro ? state.spec.stepRawUnits * 0.1 : state.spec.stepRawUnits * 0.45)
+          : (micro
+            ? state.scaleType === 'vernier' ? 0.06 : 0.25
+            : state.scaleType === 'vernier' ? 0.25 : 0.8);
+        applyContinuousDelta(dom * factor);
       },
       { passive: false }
     );
@@ -746,6 +870,8 @@
     el('btnKindOutside').addEventListener('click', () => setKind('outside'));
     el('btnKindInside').addEventListener('click', () => setKind('inside'));
     el('btnKindDepth').addEventListener('click', () => setKind('depth'));
+    el('btnKindVernierCal').addEventListener('click', () => setKind('vernierCaliper'));
+    el('btnKindDialCal').addEventListener('click', () => setKind('dialCaliper'));
     el('btnSysMetric').addEventListener('click', () => setSystem('metric'));
     el('btnSysImperial').addEventListener('click', () => setSystem('imperial'));
     el('btnScaleStandard').addEventListener('click', () => setScaleType('standard'));
@@ -785,8 +911,8 @@
 
     el('btnRevMinus').addEventListener('click', () => setRawUnits(state.rawUnits - state.spec.rawUnitsPerRevolution, true, true));
     el('btnRevPlus').addEventListener('click', () => setRawUnits(state.rawUnits + state.spec.rawUnitsPerRevolution, true, true));
-    el('btnDivMinus').addEventListener('click', () => setRawUnits(state.rawUnits - 10, true, true));
-    el('btnDivPlus').addEventListener('click', () => setRawUnits(state.rawUnits + 10, true, true));
+    el('btnDivMinus').addEventListener('click', () => setRawUnits(state.rawUnits - state.spec.rawUnitsPerThimbleDivision, true, true));
+    el('btnDivPlus').addEventListener('click', () => setRawUnits(state.rawUnits + state.spec.rawUnitsPerThimbleDivision, true, true));
     el('btnVernierMinus').addEventListener('click', () => setRawUnits(state.rawUnits - state.spec.stepRawUnits, true, true));
     el('btnVernierPlus').addEventListener('click', () => setRawUnits(state.rawUnits + state.spec.stepRawUnits, true, true));
 
@@ -843,6 +969,8 @@
       if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); setKind('outside'); return; }
       if (mod && e.key.toLowerCase() === 'i') { e.preventDefault(); setKind('inside'); return; }
       if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); setKind('depth'); return; }
+      if (mod && e.key === '5') { e.preventDefault(); setKind('vernierCaliper'); return; }
+      if (mod && e.key === '6') { e.preventDefault(); setKind('dialCaliper'); return; }
       if (mod && e.key === '1') { e.preventDefault(); setSystem('metric'); setScaleType('standard'); return; }
       if (mod && e.key === '2') { e.preventDefault(); setSystem('metric'); setScaleType('vernier'); return; }
       if (mod && e.key === '3') { e.preventDefault(); setSystem('imperial'); setScaleType('standard'); return; }

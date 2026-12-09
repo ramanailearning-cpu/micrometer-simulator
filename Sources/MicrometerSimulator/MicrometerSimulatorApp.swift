@@ -34,6 +34,16 @@ struct MicrometerSimulatorApp: App {
                 }
                 .keyboardShortcut("d", modifiers: .command)
 
+                Button("Vernier Caliper") {
+                    viewModel.kind = .vernierCaliper
+                }
+                .keyboardShortcut("5", modifiers: .command)
+
+                Button("Dial Caliper") {
+                    viewModel.kind = .dialCaliper
+                }
+                .keyboardShortcut("6", modifiers: .command)
+
                 Divider()
 
                 Button("Metric Standard (0.01 mm)") {

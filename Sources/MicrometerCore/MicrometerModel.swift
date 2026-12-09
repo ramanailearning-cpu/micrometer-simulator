@@ -4,6 +4,8 @@ public enum MicrometerType: String, CaseIterable, Identifiable, Sendable {
     case outside
     case inside
     case depth
+    case vernierCaliper
+    case dialCaliper
 
     public var id: String { rawValue }
 
@@ -12,7 +14,31 @@ public enum MicrometerType: String, CaseIterable, Identifiable, Sendable {
         case .outside: return "Outside"
         case .inside: return "Inside"
         case .depth: return "Depth"
+        case .vernierCaliper: return "Vernier Caliper"
+        case .dialCaliper: return "Dial Caliper"
         }
+    }
+
+    public var shortTabName: String {
+        switch self {
+        case .outside: return "Outside"
+        case .inside: return "Inside"
+        case .depth: return "Depth"
+        case .vernierCaliper: return "Vernier Cal."
+        case .dialCaliper: return "Dial Cal."
+        }
+    }
+
+    public var isCaliper: Bool {
+        self == .vernierCaliper || self == .dialCaliper
+    }
+
+    public var isMicrometer: Bool {
+        !isCaliper
+    }
+
+    public var usesRods: Bool {
+        self == .inside || self == .depth
     }
 }
 
@@ -74,26 +100,21 @@ public struct ExtensionRod: Identifiable, Hashable, Sendable {
 
     public static func options(for kind: MicrometerType) -> [ExtensionRod] {
         switch kind {
-        case .outside: return [ExtensionRod(index: 0)]
         case .inside: return allOptions
         case .depth: return depthOptions
+        case .outside, .vernierCaliper, .dialCaliper: return [ExtensionRod(index: 0)]
         }
     }
 
-    /// Total base offset in raw units for the given micrometer type & measurement system:
-    /// - Outside: 0
-    /// - Inside: (index + 1) * 25 mm (25, 50, 75, 100, 125 mm) or (index + 1) * 1" (1, 2, 3, 4, 5")
-    /// - Depth: index * 25 mm (0, 25, 50, 75, 100, 125 mm) or index * 1" (0, 1, 2, 3, 4, 5")
     public func baseOffsetRawUnits(for system: MeasurementSystem, kind: MicrometerType = .inside) -> Int {
         let span = system == .metric ? 25_000 : 10_000
         switch kind {
-        case .outside: return 0
         case .inside: return (min(index, 4) + 1) * span
         case .depth: return min(index, 5) * span
+        case .outside, .vernierCaliper, .dialCaliper: return 0
         }
     }
 
-    /// Extension rod length alone (excluding base head) in raw units.
     public func rodLengthRawUnits(for system: MeasurementSystem) -> Int {
         switch system {
         case .metric: return index * 25_000
@@ -107,6 +128,10 @@ public struct ExtensionRod: Identifiable, Hashable, Sendable {
             return "0–25 mm"
         case (.outside, .imperial):
             return "0–1\""
+        case (.vernierCaliper, .metric), (.dialCaliper, .metric):
+            return "0–150 mm"
+        case (.vernierCaliper, .imperial), (.dialCaliper, .imperial):
+            return "0–6\""
         case (.inside, .metric):
             let start = (min(index, 4) + 1) * 25
             return "\(start)–\(start + 25) mm"
@@ -125,7 +150,7 @@ public struct ExtensionRod: Identifiable, Hashable, Sendable {
     public func rodName(for system: MeasurementSystem, kind: MicrometerType = .inside) -> String {
         let range = rangeLabel(for: system, kind: kind)
         switch kind {
-        case .outside:
+        case .outside, .vernierCaliper, .dialCaliper:
             return range
         case .inside:
             if index == 0 {
@@ -139,7 +164,7 @@ public struct ExtensionRod: Identifiable, Hashable, Sendable {
 
     public func shortStamp(for system: MeasurementSystem, kind: MicrometerType = .inside) -> String {
         switch kind {
-        case .outside:
+        case .outside, .vernierCaliper, .dialCaliper:
             return ""
         case .inside:
             if index == 0 { return "HEAD" }
@@ -159,7 +184,7 @@ public struct MicrometerSpec: Equatable, Sendable {
     public init(
         kind: MicrometerType = .outside,
         system: MeasurementSystem,
-        scaleType: ScaleType,
+        scaleType: ScaleType = .standard,
         extensionRod: ExtensionRod = ExtensionRod(index: 0)
     ) {
         self.kind = kind
@@ -169,99 +194,126 @@ public struct MicrometerSpec: Equatable, Sendable {
         self.extensionRod = ExtensionRod(index: min(extensionRod.index, maxIdx))
     }
 
-    /// Travel range of the micrometer screw head in raw units:
-    /// - Metric: 25,000 raw units (25.000 mm, 1 raw unit = 0.001 mm)
-    /// - Imperial: 10,000 raw units (1.0000 in, 1 raw unit = 0.0001 in)
+    /// Travel range in base raw units (`0.001 mm` for metric, `0.0001"` for imperial):
+    /// - Micrometers: 25,000 (25 mm) / 10,000 (1")
+    /// - Calipers: 150,000 (150 mm) / 60,000 (6")
     public var maxRawUnits: Int {
-        switch system {
-        case .metric: return 25_000
-        case .imperial: return 10_000
+        if kind.isCaliper {
+            return system == .metric ? 150_000 : 60_000
         }
+        return system == .metric ? 25_000 : 10_000
     }
 
-    /// Base offset added to the head reading:
-    /// - Outside: 0
-    /// - Inside: head minimum length + extension rod length (25–125 mm or 1–5 in)
-    /// - Depth: interchangeable rod base offset (0–125 mm or 0–5 in)
     public var baseOffsetRawUnits: Int {
         extensionRod.baseOffsetRawUnits(for: system, kind: kind)
     }
 
-    /// Depth micrometers use a reversed sleeve scale where numbers increase toward the base
-    /// and the thimble covers the graduations as depth increases.
     public var isReversedSleeveScale: Bool {
         kind == .depth
     }
 
-    /// Minimum total measurable dimension in raw units.
     public var minTotalRawUnits: Int { baseOffsetRawUnits }
-
-    /// Maximum total measurable dimension in raw units.
     public var maxTotalRawUnits: Int { baseOffsetRawUnits + maxRawUnits }
 
-    /// Finest raw-unit step supported by this instrument.
+    /// Finest raw-unit step supported by this instrument:
+    /// - Micrometer Standard: 10 (0.01 mm / 0.001")
+    /// - Micrometer Vernier: 1 (0.001 mm / 0.0001")
+    /// - Metric Vernier Caliper: 20 (0.02 mm — 50-division vernier)
+    /// - Imperial Vernier Caliper: 10 (0.001" — 25-division vernier)
+    /// - Metric Dial Caliper: 10 (0.01 mm — 1 mm/rev, 100 dial divisions)
+    /// - Imperial Dial Caliper: 10 (0.001" — 0.100"/rev, 100 dial divisions)
     public var stepRawUnits: Int {
-        switch scaleType {
-        case .standard: return 10
-        case .vernier: return 1
+        switch kind {
+        case .vernierCaliper:
+            return system == .metric ? 20 : 10
+        case .dialCaliper:
+            return 10
+        case .outside, .inside, .depth:
+            return scaleType == .vernier ? 1 : 10
         }
     }
 
-    /// Raw units per full thimble revolution (pitch):
-    /// - Metric: 0.50 mm = 500 raw units
-    /// - Imperial: 0.025 in = 250 raw units
+    /// Coarse step per full revolution / major increment:
+    /// - Micrometers: 0.50 mm (500) / 0.025" (250)
+    /// - Metric Calipers: 1.00 mm (1,000 — 1 dial rev / 1 main beam mm)
+    /// - Imperial Calipers: 0.100" (1,000 — 1 dial rev / 1 beam tenth)
     public var rawUnitsPerRevolution: Int {
-        switch system {
-        case .metric: return 500
-        case .imperial: return 250
+        if kind.isCaliper {
+            return 1_000
         }
+        return system == .metric ? 500 : 250
     }
 
-    /// Number of graduation divisions around the thimble circumference.
+    /// Medium step (thimble division on micrometers; fine step on calipers).
+    public var rawUnitsPerThimbleDivision: Int {
+        if kind == .vernierCaliper {
+            return system == .metric ? 100 : 50 // 0.10 mm or 0.005"
+        }
+        if kind == .dialCaliper {
+            return system == .metric ? 100 : 100 // 0.10 mm or 0.010"
+        }
+        return 10
+    }
+
+    /// Number of graduation divisions around the thimble (micrometers) or dial (dial caliper) or vernier (vernier caliper).
     public var thimbleDivisionCount: Int {
-        switch system {
-        case .metric: return 50
-        case .imperial: return 25
+        switch kind {
+        case .dialCaliper:
+            return 100
+        case .vernierCaliper:
+            return system == .metric ? 50 : 25
+        case .outside, .inside, .depth:
+            return system == .metric ? 50 : 25
         }
     }
 
-    /// Raw units per single thimble graduation division (always 10).
-    public var rawUnitsPerThimbleDivision: Int { 10 }
-
-    /// Decimal places for display formatting.
     public var decimalPlaces: Int {
-        switch (system, scaleType) {
-        case (.metric, .standard): return 2
-        case (.metric, .vernier): return 3
-        case (.imperial, .standard): return 3
-        case (.imperial, .vernier): return 4
+        switch kind {
+        case .vernierCaliper, .dialCaliper:
+            return system == .metric ? 2 : 3
+        case .outside, .inside, .depth:
+            switch (system, scaleType) {
+            case (.metric, .standard): return 2
+            case (.metric, .vernier): return 3
+            case (.imperial, .standard): return 3
+            case (.imperial, .vernier): return 4
+            }
         }
     }
 
-    /// Range engraving text shown on the instrument body.
     public var rangeBadge: String {
         extensionRod.rangeLabel(for: system, kind: kind)
     }
 
-    /// Resolution engraving text shown on the instrument body.
     public var resolutionBadge: String {
-        switch (system, scaleType) {
-        case (.metric, .standard): return "0.01 mm"
-        case (.metric, .vernier): return "0.001 mm"
-        case (.imperial, .standard): return "0.001\""
-        case (.imperial, .vernier): return "0.0001\""
+        switch kind {
+        case .vernierCaliper:
+            return system == .metric ? "0.02 mm" : "0.001\""
+        case .dialCaliper:
+            return system == .metric ? "0.01 mm" : "0.001\""
+        case .outside, .inside, .depth:
+            switch (system, scaleType) {
+            case (.metric, .standard): return "0.01 mm"
+            case (.metric, .vernier): return "0.001 mm"
+            case (.imperial, .standard): return "0.001\""
+            case (.imperial, .vernier): return "0.0001\""
+            }
         }
     }
 
-    /// Full title of the selected instrument.
     public var instrumentTitle: String {
         let sys = system.shortName
-        let scale = scaleType == .vernier ? "Vernier " : ""
-        let kindStr = kind.displayName
-        return "\(sys) \(scale)\(kindStr) Micrometer (\(rangeBadge))"
+        switch kind {
+        case .vernierCaliper:
+            return "\(sys) Vernier Caliper (\(rangeBadge))"
+        case .dialCaliper:
+            return "\(sys) Dial Caliper (\(rangeBadge))"
+        case .outside, .inside, .depth:
+            let scale = scaleType == .vernier ? "Vernier " : ""
+            return "\(sys) \(scale)\(kind.displayName) Micrometer (\(rangeBadge))"
+        }
     }
 
-    /// Clamps and snaps a head-travel raw unit value to `[0, maxRawUnits]`.
     public func clampAndSnap(_ rawUnits: Int) -> Int {
         let clamped = min(max(rawUnits, 0), maxRawUnits)
         if stepRawUnits == 1 {
@@ -339,7 +391,6 @@ public struct MicrometerSpec: Equatable, Sendable {
         return headRawUnits(fromTotalRawUnits: totalRaw)
     }
 
-    /// Selects the best rod for an inside (`25–150 mm` / `1–6"`) or depth (`0–150 mm` / `0–6"`) micrometer.
     public static func bestExtensionRod(
         forMillimeters mm: Double,
         system: MeasurementSystem,
@@ -357,7 +408,7 @@ public struct MicrometerSpec: Equatable, Sendable {
         }
 
         switch kind {
-        case .outside:
+        case .outside, .vernierCaliper, .dialCaliper:
             return ExtensionRod(index: 0)
         case .inside:
             let idx = max(0, min(4, (totalRaw - span) / span))
@@ -427,22 +478,49 @@ public struct ReadingComponent: Identifiable, Equatable, Sendable {
 
 public struct ReadingBreakdown: Equatable, Sendable {
     public let spec: MicrometerSpec
-    /// Head screw travel in raw units (`0...25_000` metric, `0...10_000` imperial).
     public let rawUnits: Int
-    /// Total reading in raw units (`baseOffsetRawUnits + rawUnits`).
     public let totalRawUnits: Int
 
+    /// Major beam/sleeve count:
+    /// - Metric Micrometer / Metric Caliper: whole millimeters
+    /// - Imperial Micrometer: 0.100" marks
+    /// - Imperial Caliper: whole inches (0...6)
     public let sleeveMajorCount: Int
+
+    /// Minor beam/sleeve subdivision count:
+    /// - Metric Micrometer: 0 or 1 (0.5 mm)
+    /// - Imperial Micrometer: 0...3 (0.025")
+    /// - Metric Calipers: 0
+    /// - Imperial Vernier Caliper: 0...39 (0.025" subdivisions within the inch; tenths = minor/4, quarters = minor%4)
+    /// - Imperial Dial Caliper: 0...9 (0.100" tenths within the inch)
     public let sleeveMinorCount: Int
+
+    /// Micrometer thimble division (0...49 / 0...24), OR Dial Caliper needle division (0...99).
     public let thimbleDivision: Int
+
+    /// Micrometer vernier line (0...9), OR Vernier Caliper coinciding vernier index (0...49 metric, 0...24 imperial).
     public let vernierDivision: Int
 
     public var exactThimblePosition: Double {
-        Double(thimbleDivision) + Double(vernierDivision) / 10.0
+        if spec.kind.isCaliper {
+            return Double(thimbleDivision)
+        }
+        return Double(thimbleDivision) + Double(vernierDivision) / 10.0
     }
 
+    /// For micrometers: thimble mark aligned with vernier line.
+    /// For Vernier Caliper: main beam graduation index aligned with `vernierDivision`:
+    /// - Metric: `sleeveMajorCount + vernierDivision` (in mm)
+    /// - Imperial: `(sleeveMajorCount * 40 + sleeveMinorCount) + 2 * vernierDivision` (in 0.025" beam ticks)
     public var coincidingThimbleMark: Int {
-        (thimbleDivision + vernierDivision) % spec.thimbleDivisionCount
+        if spec.kind == .vernierCaliper {
+            if spec.system == .metric {
+                return sleeveMajorCount + vernierDivision
+            } else {
+                return (sleeveMajorCount * 40 + sleeveMinorCount) + 2 * vernierDivision
+            }
+        }
+        return (thimbleDivision + vernierDivision) % spec.thimbleDivisionCount
     }
 
     public var normalizedOpening: Double {
@@ -468,141 +546,279 @@ public struct ReadingBreakdown: Equatable, Sendable {
         let places = spec.decimalPlaces
         var items: [ReadingComponent] = []
 
-        if spec.kind == .inside {
-            let offsetVal = spec.value(fromTotalRawUnits: spec.baseOffsetRawUnits)
-            let unit = spec.system == .metric ? " mm" : "\""
-            let rodDetail: String
-            if spec.extensionRod.index == 0 {
-                rodDetail = "Micrometer head minimum"
+        switch spec.kind {
+        case .vernierCaliper:
+            if spec.system == .metric {
+                let wholeMm = validRaw / 1_000
+                let vIdx = (validRaw % 1_000) / 20 // 0...49 (0.02 mm each)
+                self.sleeveMajorCount = wholeMm
+                self.sleeveMinorCount = 0
+                self.thimbleDivision = 0
+                self.vernierDivision = vIdx
+
+                let alignedBeamMm = wholeMm + vIdx
+                items = [
+                    ReadingComponent(
+                        id: "major",
+                        title: "Main Beam (1 mm)",
+                        detail: "0-mark past \(wholeMm) mm",
+                        formattedValue: String(format: "%.2f mm", Double(wholeMm)),
+                        accent: .sleeveMajor
+                    ),
+                    ReadingComponent(
+                        id: "vernier",
+                        title: "Vernier Scale (0.02 mm)",
+                        detail: "Div \(vIdx) (\(String(format: "%.2f", Double(vIdx) * 0.02))) ↔ \(alignedBeamMm) mm",
+                        formattedValue: String(format: "%.2f mm", Double(vIdx) * 0.02),
+                        accent: .vernier
+                    )
+                ]
             } else {
-                let headMin = spec.system == .metric ? "25 mm" : "1\""
-                rodDetail = "Head (\(headMin)) \(spec.extensionRod.shortStamp(for: spec.system, kind: .inside)) rod"
-            }
-            items.append(
-                ReadingComponent(
-                    id: "base",
-                    title: "Base Head + Rod",
-                    detail: rodDetail,
-                    formattedValue: String(format: "%.\(places)f\(unit)", offsetVal),
-                    accent: .baseOffset
-                )
-            )
-        } else if spec.kind == .depth {
-            let offsetVal = spec.value(fromTotalRawUnits: spec.baseOffsetRawUnits)
-            let unit = spec.system == .metric ? " mm" : "\""
-            let rodDetail = "Rod #\(spec.extensionRod.index + 1) (\(spec.rangeBadge))"
-            items.append(
-                ReadingComponent(
-                    id: "base",
-                    title: "Depth Rod Offset",
-                    detail: rodDetail,
-                    formattedValue: String(format: "%.\(places)f\(unit)", offsetVal),
-                    accent: .baseOffset
-                )
-            )
-        }
+                // Imperial Vernier Caliper: 0.001" resolution (25 vernier divs spanning 49 × 0.025" = 1.225")
+                let wholeInches = validRaw / 10_000
+                let remInch = validRaw % 10_000
+                let tenths = remInch / 1_000
+                let remTenth = remInch % 1_000
+                let quarters = remTenth / 250
+                let vIdx = (remTenth % 250) / 10 // 0...24 (0.001" each)
 
-        let coveredHint = spec.kind == .depth ? " covered" : ""
+                self.sleeveMajorCount = wholeInches
+                self.sleeveMinorCount = tenths * 4 + quarters
+                self.thimbleDivision = 0
+                self.vernierDivision = vIdx
 
-        switch spec.system {
-        case .metric:
-            let halfMmTotal = validRaw / 500
-            let wholeMm = halfMmTotal / 2
-            let halfMm = halfMmTotal % 2
-            let rem = validRaw % 500
-            let thimble = rem / 10
-            let vernier = spec.scaleType == .vernier ? (rem % 10) : 0
-
-            self.sleeveMajorCount = wholeMm
-            self.sleeveMinorCount = halfMm
-            self.thimbleDivision = thimble
-            self.vernierDivision = vernier
-
-            items.append(contentsOf: [
-                ReadingComponent(
-                    id: "major",
-                    title: spec.kind == .depth ? "Sleeve Covered (1 mm)" : "Sleeve Main (1 mm)",
-                    detail: "\(wholeMm) × 1.0 mm\(coveredHint)",
-                    formattedValue: String(format: "%.\(places)f mm", Double(wholeMm)),
-                    accent: .sleeveMajor
-                ),
-                ReadingComponent(
-                    id: "minor",
-                    title: "Sleeve Half (0.5 mm)",
-                    detail: halfMm == 1
-                        ? (spec.kind == .depth ? "Covered (+0.5 mm)" : "Visible (+0.5 mm)")
-                        : (spec.kind == .depth ? "Still exposed" : "Not visible"),
-                    formattedValue: String(format: "%.\(places)f mm", Double(halfMm) * 0.5),
-                    accent: .sleeveMinor
-                ),
-                ReadingComponent(
-                    id: "thimble",
-                    title: "Thimble (0.01 mm)",
-                    detail: "\(thimble) × 0.01 mm",
-                    formattedValue: String(format: "%.\(places)f mm", Double(thimble) * 0.01),
-                    accent: .thimble
-                )
-            ])
-            if spec.scaleType == .vernier {
-                let coinciding = (thimble + vernier) % 50
-                items.append(
+                items = [
+                    ReadingComponent(
+                        id: "major",
+                        title: "Main Beam (1.000\")",
+                        detail: "\(wholeInches) × 1.000\"",
+                        formattedValue: String(format: "%.3f\"", Double(wholeInches)),
+                        accent: .sleeveMajor
+                    ),
+                    ReadingComponent(
+                        id: "minor-tenth",
+                        title: "Beam Tenths (0.100\")",
+                        detail: "\(tenths) × 0.100\"",
+                        formattedValue: String(format: "%.3f\"", Double(tenths) * 0.1),
+                        accent: .sleeveMinor
+                    ),
+                    ReadingComponent(
+                        id: "minor-qtr",
+                        title: "Beam Sub (0.025\")",
+                        detail: "\(quarters) × 0.025\"",
+                        formattedValue: String(format: "%.3f\"", Double(quarters) * 0.025),
+                        accent: .thimble
+                    ),
                     ReadingComponent(
                         id: "vernier",
-                        title: "Vernier (0.001 mm)",
-                        detail: "Line \(vernier) ↔ Thimble \(coinciding)",
-                        formattedValue: String(format: "%.3f mm", Double(vernier) * 0.001),
+                        title: "Vernier Scale (0.001\")",
+                        detail: "Line \(vIdx) × 0.001\"",
+                        formattedValue: String(format: "%.3f\"", Double(vIdx) * 0.001),
                         accent: .vernier
+                    )
+                ]
+            }
+
+        case .dialCaliper:
+            if spec.system == .metric {
+                // Metric Dial Caliper: 1 mm per dial revolution, 100 divisions of 0.01 mm
+                let wholeMm = validRaw / 1_000
+                let dialDiv = (validRaw % 1_000) / 10 // 0...99 (0.01 mm each)
+                self.sleeveMajorCount = wholeMm
+                self.sleeveMinorCount = 0
+                self.thimbleDivision = dialDiv
+                self.vernierDivision = 0
+
+                items = [
+                    ReadingComponent(
+                        id: "major",
+                        title: "Main Beam (1 mm)",
+                        detail: "Edge past \(wholeMm) mm",
+                        formattedValue: String(format: "%.2f mm", Double(wholeMm)),
+                        accent: .sleeveMajor
+                    ),
+                    ReadingComponent(
+                        id: "dial",
+                        title: "Dial Needle (0.01 mm)",
+                        detail: "Needle at \(dialDiv) × 0.01 mm",
+                        formattedValue: String(format: "%.2f mm", Double(dialDiv) * 0.01),
+                        accent: .vernier
+                    )
+                ]
+            } else {
+                // Imperial Dial Caliper: 0.100" per dial revolution, 100 divisions of 0.001"
+                let wholeInches = validRaw / 10_000
+                let remInch = validRaw % 10_000
+                let tenths = remInch / 1_000
+                let dialDiv = (remInch % 1_000) / 10 // 0...99 (0.001" each)
+
+                self.sleeveMajorCount = wholeInches
+                self.sleeveMinorCount = tenths
+                self.thimbleDivision = dialDiv
+                self.vernierDivision = 0
+
+                items = [
+                    ReadingComponent(
+                        id: "major",
+                        title: "Main Beam (1.000\")",
+                        detail: "\(wholeInches) × 1.000\"",
+                        formattedValue: String(format: "%.3f\"", Double(wholeInches)),
+                        accent: .sleeveMajor
+                    ),
+                    ReadingComponent(
+                        id: "minor",
+                        title: "Beam Tenths (0.100\")",
+                        detail: "\(tenths) × 0.100\"",
+                        formattedValue: String(format: "%.3f\"", Double(tenths) * 0.1),
+                        accent: .sleeveMinor
+                    ),
+                    ReadingComponent(
+                        id: "dial",
+                        title: "Dial Needle (0.001\")",
+                        detail: "Needle at \(dialDiv) × 0.001\"",
+                        formattedValue: String(format: "%.3f\"", Double(dialDiv) * 0.001),
+                        accent: .vernier
+                    )
+                ]
+            }
+
+        case .outside, .inside, .depth:
+            if spec.kind == .inside {
+                let offsetVal = spec.value(fromTotalRawUnits: spec.baseOffsetRawUnits)
+                let unit = spec.system == .metric ? " mm" : "\""
+                let rodDetail: String
+                if spec.extensionRod.index == 0 {
+                    rodDetail = "Micrometer head minimum"
+                } else {
+                    let headMin = spec.system == .metric ? "25 mm" : "1\""
+                    rodDetail = "Head (\(headMin)) \(spec.extensionRod.shortStamp(for: spec.system, kind: .inside)) rod"
+                }
+                items.append(
+                    ReadingComponent(
+                        id: "base",
+                        title: "Base Head + Rod",
+                        detail: rodDetail,
+                        formattedValue: String(format: "%.\(places)f\(unit)", offsetVal),
+                        accent: .baseOffset
+                    )
+                )
+            } else if spec.kind == .depth {
+                let offsetVal = spec.value(fromTotalRawUnits: spec.baseOffsetRawUnits)
+                let unit = spec.system == .metric ? " mm" : "\""
+                let rodDetail = "Rod #\(spec.extensionRod.index + 1) (\(spec.rangeBadge))"
+                items.append(
+                    ReadingComponent(
+                        id: "base",
+                        title: "Depth Rod Offset",
+                        detail: rodDetail,
+                        formattedValue: String(format: "%.\(places)f\(unit)", offsetVal),
+                        accent: .baseOffset
                     )
                 )
             }
 
-        case .imperial:
-            let majorTenths = validRaw / 1_000
-            let remAfterTenth = validRaw % 1_000
-            let minorQuarters = remAfterTenth / 250
-            let remAfterQuarter = remAfterTenth % 250
-            let thimble = remAfterQuarter / 10
-            let vernier = spec.scaleType == .vernier ? (remAfterQuarter % 10) : 0
+            let coveredHint = spec.kind == .depth ? " covered" : ""
 
-            self.sleeveMajorCount = majorTenths
-            self.sleeveMinorCount = minorQuarters
-            self.thimbleDivision = thimble
-            self.vernierDivision = vernier
+            switch spec.system {
+            case .metric:
+                let halfMmTotal = validRaw / 500
+                let wholeMm = halfMmTotal / 2
+                let halfMm = halfMmTotal % 2
+                let rem = validRaw % 500
+                let thimble = rem / 10
+                let vernier = spec.scaleType == .vernier ? (rem % 10) : 0
 
-            items.append(contentsOf: [
-                ReadingComponent(
-                    id: "major",
-                    title: spec.kind == .depth ? "Sleeve Covered (0.100\")" : "Sleeve Major (0.100\")",
-                    detail: "\(majorTenths) × 0.100\"\(coveredHint)",
-                    formattedValue: String(format: "%.\(places)f\"", Double(majorTenths) * 0.1),
-                    accent: .sleeveMajor
-                ),
-                ReadingComponent(
-                    id: "minor",
-                    title: "Sleeve Sub (0.025\")",
-                    detail: "\(minorQuarters) × 0.025\"\(coveredHint)",
-                    formattedValue: String(format: "%.\(places)f\"", Double(minorQuarters) * 0.025),
-                    accent: .sleeveMinor
-                ),
-                ReadingComponent(
-                    id: "thimble",
-                    title: "Thimble (0.001\")",
-                    detail: "\(thimble) × 0.001\"",
-                    formattedValue: String(format: "%.\(places)f\"", Double(thimble) * 0.001),
-                    accent: .thimble
-                )
-            ])
-            if spec.scaleType == .vernier {
-                let coinciding = (thimble + vernier) % 25
-                items.append(
+                self.sleeveMajorCount = wholeMm
+                self.sleeveMinorCount = halfMm
+                self.thimbleDivision = thimble
+                self.vernierDivision = vernier
+
+                items.append(contentsOf: [
                     ReadingComponent(
-                        id: "vernier",
-                        title: "Vernier (0.0001\")",
-                        detail: "Line \(vernier) ↔ Thimble \(coinciding)",
-                        formattedValue: String(format: "%.4f\"", Double(vernier) * 0.0001),
-                        accent: .vernier
+                        id: "major",
+                        title: spec.kind == .depth ? "Sleeve Covered (1 mm)" : "Sleeve Main (1 mm)",
+                        detail: "\(wholeMm) × 1.0 mm\(coveredHint)",
+                        formattedValue: String(format: "%.\(places)f mm", Double(wholeMm)),
+                        accent: .sleeveMajor
+                    ),
+                    ReadingComponent(
+                        id: "minor",
+                        title: "Sleeve Half (0.5 mm)",
+                        detail: halfMm == 1
+                            ? (spec.kind == .depth ? "Covered (+0.5 mm)" : "Visible (+0.5 mm)")
+                            : (spec.kind == .depth ? "Still exposed" : "Not visible"),
+                        formattedValue: String(format: "%.\(places)f mm", Double(halfMm) * 0.5),
+                        accent: .sleeveMinor
+                    ),
+                    ReadingComponent(
+                        id: "thimble",
+                        title: "Thimble (0.01 mm)",
+                        detail: "\(thimble) × 0.01 mm",
+                        formattedValue: String(format: "%.\(places)f mm", Double(thimble) * 0.01),
+                        accent: .thimble
                     )
-                )
+                ])
+                if spec.scaleType == .vernier {
+                    let coinciding = (thimble + vernier) % 50
+                    items.append(
+                        ReadingComponent(
+                            id: "vernier",
+                            title: "Vernier (0.001 mm)",
+                            detail: "Line \(vernier) ↔ Thimble \(coinciding)",
+                            formattedValue: String(format: "%.3f mm", Double(vernier) * 0.001),
+                            accent: .vernier
+                        )
+                    )
+                }
+
+            case .imperial:
+                let majorTenths = validRaw / 1_000
+                let remAfterTenth = validRaw % 1_000
+                let minorQuarters = remAfterTenth / 250
+                let remAfterQuarter = remAfterTenth % 250
+                let thimble = remAfterQuarter / 10
+                let vernier = spec.scaleType == .vernier ? (remAfterQuarter % 10) : 0
+
+                self.sleeveMajorCount = majorTenths
+                self.sleeveMinorCount = minorQuarters
+                self.thimbleDivision = thimble
+                self.vernierDivision = vernier
+
+                items.append(contentsOf: [
+                    ReadingComponent(
+                        id: "major",
+                        title: spec.kind == .depth ? "Sleeve Covered (0.100\")" : "Sleeve Major (0.100\")",
+                        detail: "\(majorTenths) × 0.100\"\(coveredHint)",
+                        formattedValue: String(format: "%.\(places)f\"", Double(majorTenths) * 0.1),
+                        accent: .sleeveMajor
+                    ),
+                    ReadingComponent(
+                        id: "minor",
+                        title: "Sleeve Sub (0.025\")",
+                        detail: "\(minorQuarters) × 0.025\"\(coveredHint)",
+                        formattedValue: String(format: "%.\(places)f\"", Double(minorQuarters) * 0.025),
+                        accent: .sleeveMinor
+                    ),
+                    ReadingComponent(
+                        id: "thimble",
+                        title: "Thimble (0.001\")",
+                        detail: "\(thimble) × 0.001\"",
+                        formattedValue: String(format: "%.\(places)f\"", Double(thimble) * 0.001),
+                        accent: .thimble
+                    )
+                ])
+                if spec.scaleType == .vernier {
+                    let coinciding = (thimble + vernier) % 25
+                    items.append(
+                        ReadingComponent(
+                            id: "vernier",
+                            title: "Vernier (0.0001\")",
+                            detail: "Line \(vernier) ↔ Thimble \(coinciding)",
+                            formattedValue: String(format: "%.4f\"", Double(vernier) * 0.0001),
+                            accent: .vernier
+                        )
+                    )
+                }
             }
         }
 
@@ -614,6 +830,18 @@ public struct ReadingBreakdown: Equatable, Sendable {
 
     public static func vernierLineOffset(line n: Int) -> Double {
         Double(n) * 0.9
+    }
+
+    /// Position in system units (mm or inches) of vernier mark `k` on a Vernier Caliper.
+    /// - Metric: `value + k * 0.98 mm` (50 divisions spanning 49 mm)
+    /// - Imperial: `value + k * 0.049 in` (25 divisions spanning 1.225" = 49 × 0.025")
+    public func caliperVernierMarkPosition(index k: Int) -> Double {
+        let baseVal = spec.value(fromTotalRawUnits: totalRawUnits)
+        if spec.system == .metric {
+            return baseVal + Double(k) * 0.98
+        } else {
+            return baseVal + Double(k) * 0.049
+        }
     }
 
     public func thimbleMarkOffset(mark: Int) -> Double {
@@ -684,6 +912,17 @@ public struct Workpiece: Identifiable, Equatable, Sendable {
         Workpiece(id: "blind-118", name: "118.435 mm Deep Blind Hole", thicknessMm: 118.435, material: .copper, kind: .depth)
     ]
 
+    public static func caliperPresets(for kind: MicrometerType) -> [Workpiece] {
+        [
+            Workpiece(id: "cal-25", name: "1\" (25.40 mm) 1-2-3 Block", thicknessMm: 25.400, material: .steel, kind: kind),
+            Workpiece(id: "cal-38", name: "38.64 mm Brass Coupling", thicknessMm: 38.640, material: .brass, kind: kind),
+            Workpiece(id: "cal-50", name: "2\" (50.80 mm) Gage Block", thicknessMm: 50.800, material: .ceramic, kind: kind),
+            Workpiece(id: "cal-76", name: "3\" (76.20 mm) Aluminum Bar", thicknessMm: 76.200, material: .anodizedAluminum, kind: kind),
+            Workpiece(id: "cal-94", name: "94.36 mm Copper Busbar", thicknessMm: 94.360, material: .copper, kind: kind),
+            Workpiece(id: "cal-118", name: "118.72 mm Machined Flange", thicknessMm: 118.720, material: .steel, kind: kind)
+        ]
+    }
+
     public static var presets: [Workpiece] { outsidePresets }
 
     public static func presets(for kind: MicrometerType) -> [Workpiece] {
@@ -691,18 +930,19 @@ public struct Workpiece: Identifiable, Equatable, Sendable {
         case .outside: return outsidePresets
         case .inside: return insidePresets
         case .depth: return depthPresets
+        case .vernierCaliper, .dialCaliper: return caliperPresets(for: kind)
         }
     }
 
     public static func randomMystery(for spec: MicrometerSpec) -> Workpiece {
-        let minHead = Int(Double(spec.maxRawUnits) * 0.12)
-        let maxHead = Int(Double(spec.maxRawUnits) * 0.88)
+        let minHead = Int(Double(spec.maxRawUnits) * 0.08)
+        let maxHead = Int(Double(spec.maxRawUnits) * 0.85)
         let headRaw = spec.clampAndSnap(Int.random(in: minHead...maxHead))
         let mm = spec.millimeters(fromRawUnits: headRaw)
         let materials: [WorkpieceMaterial] = [.steel, .brass, .copper, .anodizedAluminum]
         let name: String
         switch spec.kind {
-        case .outside: name = "Mystery Machined Part"
+        case .outside, .vernierCaliper, .dialCaliper: name = "Mystery Machined Part"
         case .inside: name = "Mystery Machined Bore"
         case .depth: name = "Mystery Blind Hole / Step"
         }

@@ -1,5 +1,5 @@
 // MicrometerCore — Exact integer-arithmetic metrology engine (1:1 parity with Swift MicrometerCore)
-// Supports all 12 configurations: Outside/Inside/Depth × Metric/Imperial × Standard/Vernier + Interchangeable Rods.
+// Supports all 16 configurations: Outside/Inside/Depth Micrometers + Vernier & Dial Calipers (Metric & Imperial).
 
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -10,20 +10,29 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
+  function isCaliperKind(kind) {
+    return kind === 'vernierCaliper' || kind === 'dialCaliper';
+  }
+
+  function usesRodsKind(kind) {
+    return kind === 'inside' || kind === 'depth';
+  }
+
   function makeRod(index) {
     return {
       index,
       baseOffsetRawUnits(system, kind = 'inside') {
         const span = system === 'metric' ? 25000 : 10000;
-        if (kind === 'outside') return 0;
         if (kind === 'depth') return Math.min(index, 5) * span;
-        return (Math.min(index, 4) + 1) * span;
+        if (kind === 'inside') return (Math.min(index, 4) + 1) * span;
+        return 0;
       },
       rodLengthRawUnits(system) {
         return system === 'metric' ? index * 25000 : index * 10000;
       },
       rangeLabel(system, kind = 'inside') {
         if (kind === 'outside') return system === 'metric' ? '0–25 mm' : '0–1"';
+        if (isCaliperKind(kind)) return system === 'metric' ? '0–150 mm' : '0–6"';
         if (kind === 'depth') {
           if (system === 'metric') {
             const start = Math.min(index, 5) * 25;
@@ -41,16 +50,20 @@
       },
       rodName(system, kind = 'inside') {
         const range = this.rangeLabel(system, kind);
-        if (kind === 'outside') return range;
         if (kind === 'depth') return `Rod #${index + 1} (${range})`;
-        if (index === 0) return `Head Only (${range})`;
-        return system === 'metric' ? `+${index * 25} mm Rod (${range})` : `+${index}" Rod (${range})`;
+        if (kind === 'inside') {
+          if (index === 0) return `Head Only (${range})`;
+          return system === 'metric' ? `+${index * 25} mm Rod (${range})` : `+${index}" Rod (${range})`;
+        }
+        return range;
       },
       shortStamp(system, kind = 'inside') {
-        if (kind === 'outside') return '';
         if (kind === 'depth') return this.rangeLabel(system, 'depth');
-        if (index === 0) return 'HEAD';
-        return system === 'metric' ? `+${index * 25} mm` : `+${index}"`;
+        if (kind === 'inside') {
+          if (index === 0) return 'HEAD';
+          return system === 'metric' ? `+${index * 25} mm` : `+${index}"`;
+        }
+        return '';
       },
     };
   }
@@ -78,11 +91,24 @@
       this.extensionRod = getRod(rodIndex, kind);
     }
 
+    get isCaliper() {
+      return isCaliperKind(this.kind);
+    }
+
+    get isMicrometer() {
+      return !this.isCaliper;
+    }
+
+    get usesRods() {
+      return usesRodsKind(this.kind);
+    }
+
     get isReversedSleeveScale() {
       return this.kind === 'depth';
     }
 
     get maxRawUnits() {
+      if (this.isCaliper) return this.system === 'metric' ? 150000 : 60000;
       return this.system === 'metric' ? 25000 : 10000;
     }
 
@@ -99,22 +125,30 @@
     }
 
     get stepRawUnits() {
+      if (this.kind === 'vernierCaliper') return this.system === 'metric' ? 20 : 10;
+      if (this.kind === 'dialCaliper') return 10;
       return this.scaleType === 'vernier' ? 1 : 10;
     }
 
     get rawUnitsPerRevolution() {
+      if (this.isCaliper) return 1000;
       return this.system === 'metric' ? 500 : 250;
     }
 
-    get thimbleDivisionCount() {
-      return this.system === 'metric' ? 50 : 25;
-    }
-
     get rawUnitsPerThimbleDivision() {
+      if (this.kind === 'vernierCaliper') return this.system === 'metric' ? 100 : 50;
+      if (this.kind === 'dialCaliper') return 100;
       return 10;
     }
 
+    get thimbleDivisionCount() {
+      if (this.kind === 'dialCaliper') return 100;
+      if (this.kind === 'vernierCaliper') return this.system === 'metric' ? 50 : 25;
+      return this.system === 'metric' ? 50 : 25;
+    }
+
     get decimalPlaces() {
+      if (this.isCaliper) return this.system === 'metric' ? 2 : 3;
       if (this.system === 'metric') return this.scaleType === 'vernier' ? 3 : 2;
       return this.scaleType === 'vernier' ? 4 : 3;
     }
@@ -124,12 +158,16 @@
     }
 
     get resolutionBadge() {
+      if (this.kind === 'vernierCaliper') return this.system === 'metric' ? '0.02 mm' : '0.001"';
+      if (this.kind === 'dialCaliper') return this.system === 'metric' ? '0.01 mm' : '0.001"';
       if (this.system === 'metric') return this.scaleType === 'vernier' ? '0.001 mm' : '0.01 mm';
       return this.scaleType === 'vernier' ? '0.0001"' : '0.001"';
     }
 
     get instrumentTitle() {
       const sys = this.system === 'metric' ? 'Metric' : 'Imperial';
+      if (this.kind === 'vernierCaliper') return `${sys} Vernier Caliper (${this.rangeBadge})`;
+      if (this.kind === 'dialCaliper') return `${sys} Dial Caliper (${this.rangeBadge})`;
       const scale = this.scaleType === 'vernier' ? 'Vernier ' : '';
       const kindStr = this.kind === 'outside' ? 'Outside' : this.kind === 'inside' ? 'Inside' : 'Depth';
       return `${sys} ${scale}${kindStr} Micrometer (${this.rangeBadge})`;
@@ -182,7 +220,7 @@
     }
 
     static bestExtensionRodIndex(mm, system, kind = 'inside') {
-      if (kind === 'outside') return 0;
+      if (!usesRodsKind(kind)) return 0;
       const totalRaw = system === 'metric' ? Math.round(mm * 1000) : Math.round((mm / 25.4) * 10000);
       const span = system === 'metric' ? 25000 : 10000;
       if (kind === 'depth') {
@@ -223,132 +261,248 @@
     const validRaw = spec.clampAndSnap(headRawUnits);
     const totalRaw = spec.totalRawUnitsFromHead(validRaw);
     const places = spec.decimalPlaces;
-    const components = [];
-
-    if (spec.kind === 'inside') {
-      const offsetVal = spec.valueFromTotalRawUnits(spec.baseOffsetRawUnits);
-      const unit = spec.system === 'metric' ? ' mm' : '"';
-      const detail =
-        spec.extensionRod.index === 0
-          ? 'Micrometer head minimum'
-          : `Head (${spec.system === 'metric' ? '25 mm' : '1"'}) ${spec.extensionRod.shortStamp(spec.system, 'inside')} rod`;
-      components.push({
-        id: 'base',
-        title: 'Base Head + Rod',
-        detail,
-        formattedValue: `${offsetVal.toFixed(places)}${unit}`,
-        accent: 'baseOffset',
-      });
-    } else if (spec.kind === 'depth') {
-      const offsetVal = spec.valueFromTotalRawUnits(spec.baseOffsetRawUnits);
-      const unit = spec.system === 'metric' ? ' mm' : '"';
-      components.push({
-        id: 'base',
-        title: 'Depth Rod Offset',
-        detail: `Rod #${spec.extensionRod.index + 1} (${spec.rangeBadge})`,
-        formattedValue: `${offsetVal.toFixed(places)}${unit}`,
-        accent: 'baseOffset',
-      });
-    }
-
-    const coveredHint = spec.kind === 'depth' ? ' covered' : '';
+    let components = [];
     let sleeveMajorCount = 0;
     let sleeveMinorCount = 0;
     let thimbleDivision = 0;
     let vernierDivision = 0;
 
-    if (spec.system === 'metric') {
-      const halfMmTotal = Math.floor(validRaw / 500);
-      sleeveMajorCount = Math.floor(halfMmTotal / 2);
-      sleeveMinorCount = halfMmTotal % 2;
-      const rem = validRaw % 500;
-      thimbleDivision = Math.floor(rem / 10);
-      vernierDivision = spec.scaleType === 'vernier' ? rem % 10 : 0;
-
-      components.push(
-        {
-          id: 'major',
-          title: spec.kind === 'depth' ? 'Sleeve Covered (1 mm)' : 'Sleeve Main (1 mm)',
-          detail: `${sleeveMajorCount} × 1.0 mm${coveredHint}`,
-          formattedValue: `${sleeveMajorCount.toFixed(places)} mm`,
-          accent: 'sleeveMajor',
-        },
-        {
-          id: 'minor',
-          title: 'Sleeve Half (0.5 mm)',
-          detail:
-            sleeveMinorCount === 1
-              ? spec.kind === 'depth' ? 'Covered (+0.5 mm)' : 'Visible (+0.5 mm)'
-              : spec.kind === 'depth' ? 'Still exposed' : 'Not visible',
-          formattedValue: `${(sleeveMinorCount * 0.5).toFixed(places)} mm`,
-          accent: 'sleeveMinor',
-        },
-        {
-          id: 'thimble',
-          title: 'Thimble (0.01 mm)',
-          detail: `${thimbleDivision} × 0.01 mm`,
-          formattedValue: `${(thimbleDivision * 0.01).toFixed(places)} mm`,
-          accent: 'thimble',
-        }
-      );
-
-      if (spec.scaleType === 'vernier') {
-        const coinciding = (thimbleDivision + vernierDivision) % 50;
-        components.push({
-          id: 'vernier',
-          title: 'Vernier (0.001 mm)',
-          detail: `Line ${vernierDivision} ↔ Thimble ${coinciding}`,
-          formattedValue: `${(vernierDivision * 0.001).toFixed(3)} mm`,
-          accent: 'vernier',
-        });
+    if (spec.kind === 'vernierCaliper') {
+      if (spec.system === 'metric') {
+        sleeveMajorCount = Math.floor(validRaw / 1000);
+        vernierDivision = Math.floor((validRaw % 1000) / 20);
+        const alignedMm = sleeveMajorCount + vernierDivision;
+        components = [
+          {
+            id: 'major',
+            title: 'Main Beam (1 mm)',
+            detail: `0-mark past ${sleeveMajorCount} mm`,
+            formattedValue: `${sleeveMajorCount.toFixed(2)} mm`,
+            accent: 'sleeveMajor',
+          },
+          {
+            id: 'vernier',
+            title: 'Vernier Scale (0.02 mm)',
+            detail: `Div ${vernierDivision} (${(vernierDivision * 0.02).toFixed(2)}) ↔ ${alignedMm} mm`,
+            formattedValue: `${(vernierDivision * 0.02).toFixed(2)} mm`,
+            accent: 'vernier',
+          },
+        ];
+      } else {
+        sleeveMajorCount = Math.floor(validRaw / 10000);
+        const remInch = validRaw % 10000;
+        const tenths = Math.floor(remInch / 1000);
+        const remTenth = remInch % 1000;
+        const quarters = Math.floor(remTenth / 250);
+        sleeveMinorCount = tenths * 4 + quarters;
+        vernierDivision = Math.floor((remTenth % 250) / 10);
+        components = [
+          {
+            id: 'major',
+            title: 'Main Beam (1.000")',
+            detail: `${sleeveMajorCount} × 1.000"`,
+            formattedValue: `${sleeveMajorCount.toFixed(3)}"`,
+            accent: 'sleeveMajor',
+          },
+          {
+            id: 'minor-tenth',
+            title: 'Beam Tenths (0.100")',
+            detail: `${tenths} × 0.100"`,
+            formattedValue: `${(tenths * 0.1).toFixed(3)}"`,
+            accent: 'sleeveMinor',
+          },
+          {
+            id: 'minor-qtr',
+            title: 'Beam Sub (0.025")',
+            detail: `${quarters} × 0.025"`,
+            formattedValue: `${(quarters * 0.025).toFixed(3)}"`,
+            accent: 'thimble',
+          },
+          {
+            id: 'vernier',
+            title: 'Vernier Scale (0.001")',
+            detail: `Line ${vernierDivision} × 0.001"`,
+            formattedValue: `${(vernierDivision * 0.001).toFixed(3)}"`,
+            accent: 'vernier',
+          },
+        ];
+      }
+    } else if (spec.kind === 'dialCaliper') {
+      if (spec.system === 'metric') {
+        sleeveMajorCount = Math.floor(validRaw / 1000);
+        thimbleDivision = Math.floor((validRaw % 1000) / 10);
+        components = [
+          {
+            id: 'major',
+            title: 'Main Beam (1 mm)',
+            detail: `Edge past ${sleeveMajorCount} mm`,
+            formattedValue: `${sleeveMajorCount.toFixed(2)} mm`,
+            accent: 'sleeveMajor',
+          },
+          {
+            id: 'dial',
+            title: 'Dial Needle (0.01 mm)',
+            detail: `Needle at ${thimbleDivision} × 0.01 mm`,
+            formattedValue: `${(thimbleDivision * 0.01).toFixed(2)} mm`,
+            accent: 'vernier',
+          },
+        ];
+      } else {
+        sleeveMajorCount = Math.floor(validRaw / 10000);
+        const remInch = validRaw % 10000;
+        sleeveMinorCount = Math.floor(remInch / 1000);
+        thimbleDivision = Math.floor((remInch % 1000) / 10);
+        components = [
+          {
+            id: 'major',
+            title: 'Main Beam (1.000")',
+            detail: `${sleeveMajorCount} × 1.000"`,
+            formattedValue: `${sleeveMajorCount.toFixed(3)}"`,
+            accent: 'sleeveMajor',
+          },
+          {
+            id: 'minor',
+            title: 'Beam Tenths (0.100")',
+            detail: `${sleeveMinorCount} × 0.100"`,
+            formattedValue: `${(sleeveMinorCount * 0.1).toFixed(3)}"`,
+            accent: 'sleeveMinor',
+          },
+          {
+            id: 'dial',
+            title: 'Dial Needle (0.001")',
+            detail: `Needle at ${thimbleDivision} × 0.001"`,
+            formattedValue: `${(thimbleDivision * 0.001).toFixed(3)}"`,
+            accent: 'vernier',
+          },
+        ];
       }
     } else {
-      sleeveMajorCount = Math.floor(validRaw / 1000);
-      const remAfterTenth = validRaw % 1000;
-      sleeveMinorCount = Math.floor(remAfterTenth / 250);
-      const remAfterQuarter = remAfterTenth % 250;
-      thimbleDivision = Math.floor(remAfterQuarter / 10);
-      vernierDivision = spec.scaleType === 'vernier' ? remAfterQuarter % 10 : 0;
-
-      components.push(
-        {
-          id: 'major',
-          title: spec.kind === 'depth' ? 'Sleeve Covered (0.100")' : 'Sleeve Major (0.100")',
-          detail: `${sleeveMajorCount} × 0.100"${coveredHint}`,
-          formattedValue: `${(sleeveMajorCount * 0.1).toFixed(places)}"`,
-          accent: 'sleeveMajor',
-        },
-        {
-          id: 'minor',
-          title: 'Sleeve Sub (0.025")',
-          detail: `${sleeveMinorCount} × 0.025"${coveredHint}`,
-          formattedValue: `${(sleeveMinorCount * 0.025).toFixed(places)}"`,
-          accent: 'sleeveMinor',
-        },
-        {
-          id: 'thimble',
-          title: 'Thimble (0.001")',
-          detail: `${thimbleDivision} × 0.001"`,
-          formattedValue: `${(thimbleDivision * 0.001).toFixed(places)}"`,
-          accent: 'thimble',
-        }
-      );
-
-      if (spec.scaleType === 'vernier') {
-        const coinciding = (thimbleDivision + vernierDivision) % 25;
+      if (spec.kind === 'inside') {
+        const offsetVal = spec.valueFromTotalRawUnits(spec.baseOffsetRawUnits);
+        const unit = spec.system === 'metric' ? ' mm' : '"';
+        const detail =
+          spec.extensionRod.index === 0
+            ? 'Micrometer head minimum'
+            : `Head (${spec.system === 'metric' ? '25 mm' : '1"'}) ${spec.extensionRod.shortStamp(spec.system, 'inside')} rod`;
         components.push({
-          id: 'vernier',
-          title: 'Vernier (0.0001")',
-          detail: `Line ${vernierDivision} ↔ Thimble ${coinciding}`,
-          formattedValue: `${(vernierDivision * 0.0001).toFixed(4)}"`,
-          accent: 'vernier',
+          id: 'base',
+          title: 'Base Head + Rod',
+          detail,
+          formattedValue: `${offsetVal.toFixed(places)}${unit}`,
+          accent: 'baseOffset',
         });
+      } else if (spec.kind === 'depth') {
+        const offsetVal = spec.valueFromTotalRawUnits(spec.baseOffsetRawUnits);
+        const unit = spec.system === 'metric' ? ' mm' : '"';
+        components.push({
+          id: 'base',
+          title: 'Depth Rod Offset',
+          detail: `Rod #${spec.extensionRod.index + 1} (${spec.rangeBadge})`,
+          formattedValue: `${offsetVal.toFixed(places)}${unit}`,
+          accent: 'baseOffset',
+        });
+      }
+
+      const coveredHint = spec.kind === 'depth' ? ' covered' : '';
+      if (spec.system === 'metric') {
+        const halfMmTotal = Math.floor(validRaw / 500);
+        sleeveMajorCount = Math.floor(halfMmTotal / 2);
+        sleeveMinorCount = halfMmTotal % 2;
+        const rem = validRaw % 500;
+        thimbleDivision = Math.floor(rem / 10);
+        vernierDivision = spec.scaleType === 'vernier' ? rem % 10 : 0;
+
+        components.push(
+          {
+            id: 'major',
+            title: spec.kind === 'depth' ? 'Sleeve Covered (1 mm)' : 'Sleeve Main (1 mm)',
+            detail: `${sleeveMajorCount} × 1.0 mm${coveredHint}`,
+            formattedValue: `${sleeveMajorCount.toFixed(places)} mm`,
+            accent: 'sleeveMajor',
+          },
+          {
+            id: 'minor',
+            title: 'Sleeve Half (0.5 mm)',
+            detail:
+              sleeveMinorCount === 1
+                ? spec.kind === 'depth' ? 'Covered (+0.5 mm)' : 'Visible (+0.5 mm)'
+                : spec.kind === 'depth' ? 'Still exposed' : 'Not visible',
+            formattedValue: `${(sleeveMinorCount * 0.5).toFixed(places)} mm`,
+            accent: 'sleeveMinor',
+          },
+          {
+            id: 'thimble',
+            title: 'Thimble (0.01 mm)',
+            detail: `${thimbleDivision} × 0.01 mm`,
+            formattedValue: `${(thimbleDivision * 0.01).toFixed(places)} mm`,
+            accent: 'thimble',
+          }
+        );
+        if (spec.scaleType === 'vernier') {
+          const coinciding = (thimbleDivision + vernierDivision) % 50;
+          components.push({
+            id: 'vernier',
+            title: 'Vernier (0.001 mm)',
+            detail: `Line ${vernierDivision} ↔ Thimble ${coinciding}`,
+            formattedValue: `${(vernierDivision * 0.001).toFixed(3)} mm`,
+            accent: 'vernier',
+          });
+        }
+      } else {
+        sleeveMajorCount = Math.floor(validRaw / 1000);
+        const remAfterTenth = validRaw % 1000;
+        sleeveMinorCount = Math.floor(remAfterTenth / 250);
+        const remAfterQuarter = remAfterTenth % 250;
+        thimbleDivision = Math.floor(remAfterQuarter / 10);
+        vernierDivision = spec.scaleType === 'vernier' ? remAfterQuarter % 10 : 0;
+
+        components.push(
+          {
+            id: 'major',
+            title: spec.kind === 'depth' ? 'Sleeve Covered (0.100")' : 'Sleeve Major (0.100")',
+            detail: `${sleeveMajorCount} × 0.100"${coveredHint}`,
+            formattedValue: `${(sleeveMajorCount * 0.1).toFixed(places)}"`,
+            accent: 'sleeveMajor',
+          },
+          {
+            id: 'minor',
+            title: 'Sleeve Sub (0.025")',
+            detail: `${sleeveMinorCount} × 0.025"${coveredHint}`,
+            formattedValue: `${(sleeveMinorCount * 0.025).toFixed(places)}"`,
+            accent: 'sleeveMinor',
+          },
+          {
+            id: 'thimble',
+            title: 'Thimble (0.001")',
+            detail: `${thimbleDivision} × 0.001"`,
+            formattedValue: `${(thimbleDivision * 0.001).toFixed(places)}"`,
+            accent: 'thimble',
+          }
+        );
+        if (spec.scaleType === 'vernier') {
+          const coinciding = (thimbleDivision + vernierDivision) % 25;
+          components.push({
+            id: 'vernier',
+            title: 'Vernier (0.0001")',
+            detail: `Line ${vernierDivision} ↔ Thimble ${coinciding}`,
+            formattedValue: `${(vernierDivision * 0.0001).toFixed(4)}"`,
+            accent: 'vernier',
+          });
+        }
       }
     }
 
-    const exactThimblePosition = thimbleDivision + vernierDivision / 10;
+    const exactThimblePosition = spec.isCaliper ? thimbleDivision : thimbleDivision + vernierDivision / 10;
     const count = spec.thimbleDivisionCount;
-    const coincidingThimbleMark = (thimbleDivision + vernierDivision) % count;
+    let coincidingThimbleMark;
+    if (spec.kind === 'vernierCaliper') {
+      coincidingThimbleMark =
+        spec.system === 'metric'
+          ? sleeveMajorCount + vernierDivision
+          : sleeveMajorCount * 40 + sleeveMinorCount + 2 * vernierDivision;
+    } else {
+      coincidingThimbleMark = (thimbleDivision + vernierDivision) % count;
+    }
 
     return {
       spec,
@@ -366,6 +520,10 @@
       formattedTotal: spec.formatTotal(totalRaw, true),
       formattedNumberOnly: spec.formatTotal(totalRaw, false),
       formattedSecondary: spec.formatSecondary(validRaw),
+      caliperVernierMarkPosition(k) {
+        const baseVal = spec.valueFromTotalRawUnits(totalRaw);
+        return spec.system === 'metric' ? baseVal + k * 0.98 : baseVal + k * 0.049;
+      },
       thimbleMarkOffset(mark) {
         let delta = mark - exactThimblePosition;
         while (delta > count / 2) delta -= count;
@@ -402,23 +560,35 @@
     { id: 'blind-118', name: '118.435 mm Deep Blind Hole', thicknessMm: 118.435, material: 'copper', kind: 'depth', isMystery: false },
   ];
 
+  function caliperPresets(kind) {
+    return [
+      { id: 'cal-25', name: '1" (25.40 mm) 1-2-3 Block', thicknessMm: 25.4, material: 'steel', kind, isMystery: false },
+      { id: 'cal-38', name: '38.64 mm Brass Coupling', thicknessMm: 38.64, material: 'brass', kind, isMystery: false },
+      { id: 'cal-50', name: '2" (50.80 mm) Gage Block', thicknessMm: 50.8, material: 'ceramic', kind, isMystery: false },
+      { id: 'cal-76', name: '3" (76.20 mm) Aluminum Bar', thicknessMm: 76.2, material: 'anodizedAluminum', kind, isMystery: false },
+      { id: 'cal-94', name: '94.36 mm Copper Busbar', thicknessMm: 94.36, material: 'copper', kind, isMystery: false },
+      { id: 'cal-118', name: '118.72 mm Machined Flange', thicknessMm: 118.72, material: 'steel', kind, isMystery: false },
+    ];
+  }
+
   function presetsForKind(kind) {
     if (kind === 'inside') return INSIDE_PRESETS;
     if (kind === 'depth') return DEPTH_PRESETS;
+    if (isCaliperKind(kind)) return caliperPresets(kind);
     return OUTSIDE_PRESETS;
   }
 
   function randomMysteryWorkpiece(spec) {
-    const minHead = Math.floor(spec.maxRawUnits * 0.12);
-    const maxHead = Math.floor(spec.maxRawUnits * 0.88);
+    const minHead = Math.floor(spec.maxRawUnits * 0.08);
+    const maxHead = Math.floor(spec.maxRawUnits * 0.85);
     const raw = spec.clampAndSnap(minHead + Math.floor(Math.random() * (maxHead - minHead + 1)));
     const mats = ['steel', 'brass', 'copper', 'anodizedAluminum'];
     const name =
-      spec.kind === 'outside'
-        ? 'Mystery Machined Part'
-        : spec.kind === 'inside'
+      spec.kind === 'inside'
         ? 'Mystery Machined Bore'
-        : 'Mystery Blind Hole / Step';
+        : spec.kind === 'depth'
+        ? 'Mystery Blind Hole / Step'
+        : 'Mystery Machined Part';
     return {
       id: `mystery-${Math.random().toString(36).slice(2, 8)}`,
       name,
@@ -477,6 +647,8 @@
   }
 
   return {
+    isCaliperKind,
+    usesRodsKind,
     EXTENSION_RODS,
     DEPTH_RODS,
     rodsForKind,

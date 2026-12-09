@@ -19,6 +19,11 @@
   const SLEEVE_HALF_H = 40;
   const THIMBLE_HALF_H = 48;
   const INSIDE_RIGHT_LEN = 236;
+  const CAL_JAW_FACE_X = 122;
+  const CAL_ZERO_X = 178;
+  const CAL_MAX_TRAVEL = 450;
+  const CAL_BEAM_TOP = 132;
+  const CAL_BEAM_BOT = 186;
 
   function roundedRectPath(ctx, x, y, w, h, r) {
     const radius = Math.min(r, w / 2, h / 2);
@@ -102,10 +107,16 @@
     };
   }
 
-  function isPointOnLockNut(clientX, clientY, canvasRect, kind) {
+  function isPointOnLockNut(clientX, clientY, canvasRect, stateOrKind) {
     const layout = computeLayout(canvasRect.width, canvasRect.height);
     const dx = (clientX - canvasRect.left - layout.originX) / Math.max(layout.scale, 0.001);
     const dy = (clientY - canvasRect.top - layout.originY) / Math.max(layout.scale, 0.001);
+    const kind = typeof stateOrKind === 'string' ? stateOrKind : stateOrKind.kind;
+    if (Core.isCaliperKind(kind)) {
+      const opening = typeof stateOrKind === 'object' && stateOrKind.breakdown ? stateOrKind.breakdown.normalizedOpening : 0;
+      const screwX = CAL_ZERO_X + opening * CAL_MAX_TRAVEL + 24;
+      return dx >= screwX - 24 && dx <= screwX + 24 && dy >= CAL_BEAM_TOP - 44 && dy <= CAL_BEAM_TOP + 2;
+    }
     const axisY = kind === 'outside' ? OUTSIDE_AXIS_Y : INSIDE_AXIS_Y;
     return dx >= LOCK_CENTER_X - 28 && dx <= LOCK_CENTER_X + 28 && dy >= axisY - 58 && dy <= axisY + 58;
   }
@@ -156,7 +167,7 @@
       drawSleeve(ctx, state, axisY, thimbleEdgeX);
       drawInsideThimbleAndTip(ctx, state, axisY, thimbleEdgeX);
       drawInsideSpanGuide(ctx, state, axisY, leftTipX, rightTipX);
-    } else {
+    } else if (spec.kind === 'depth') {
       const depthThimbleEdgeX = SCALE_START_X + (MAX_TRAVEL_PX - travel);
       const rodTipX = DEPTH_BASE_FACE_X - travel;
       drawDepthWorkpiece(ctx, state, axisY, rodTipX);
@@ -166,6 +177,12 @@
       drawSleeve(ctx, state, axisY, depthThimbleEdgeX);
       drawOutsideThimbleAndRatchet(ctx, state, axisY, depthThimbleEdgeX);
       drawDepthSpanGuide(ctx, state, axisY, rodTipX);
+    } else {
+      const calTravel = breakdown.normalizedOpening * CAL_MAX_TRAVEL;
+      drawCaliperWorkpiece(ctx, state, calTravel);
+      drawCaliperDepthBlade(ctx, calTravel);
+      drawCaliperBeamAndFixedJaws(ctx, breakdown);
+      drawCaliperSlider(ctx, state, calTravel);
     }
 
     ctx.restore();
@@ -689,6 +706,382 @@
     ctx.fillText(text, Math.max(185, (leftX + DEPTH_BASE_FACE_X) / 2), guideY + 16);
   }
 
+  // ==================== VERNIER & DIAL CALIPERS ====================
+
+  function drawCaliperWorkpiece(ctx, state, calTravel) {
+    const wp = state.activeWorkpiece;
+    if (!wp || !Core.isCaliperKind(wp.kind)) return;
+    const spec = state.spec;
+    const stopUnits = spec.rawUnitsFromMillimeters(wp.thicknessMm);
+    const widthPx = Math.max(6, (stopUnits / spec.maxRawUnits) * CAL_MAX_TRAVEL);
+    const x = CAL_JAW_FACE_X;
+    const y = 222;
+    const h = 86;
+
+    roundedRectPath(ctx, x, y, widthPx, h, 3);
+    ctx.fillStyle = makeVerticalGradient(ctx, x, y, h, materialColors(wp.material));
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    if (Math.abs(CAL_JAW_FACE_X + calTravel - (x + widthPx)) < 1.8) {
+      ctx.beginPath();
+      ctx.moveTo(x + widthPx, y + 6);
+      ctx.lineTo(x + widthPx, y + h - 6);
+      ctx.strokeStyle = '#ff9500';
+      ctx.lineWidth = 2.8;
+      ctx.stroke();
+    }
+
+    if (widthPx > 34) {
+      ctx.fillStyle =
+        wp.material === 'ceramic' || wp.material === 'anodizedAluminum'
+          ? 'rgba(255,255,255,0.88)'
+          : 'rgba(0,0,0,0.55)';
+      ctx.font = wp.isMystery ? '700 18px system-ui, sans-serif' : '700 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(wp.isMystery ? '?' : 'PART', x + widthPx / 2, y + h / 2);
+    }
+  }
+
+  function drawCaliperDepthBlade(ctx, calTravel) {
+    const beamRightX = 865;
+    const bladeExt = Math.min(82, calTravel * 0.18);
+    if (bladeExt <= 1) return;
+    const y = (CAL_BEAM_TOP + CAL_BEAM_BOT) / 2 - 4.5;
+    fillCylinderMetal(ctx, beamRightX - 2, y, bladeExt + 2, 9, 1, 'shiny');
+    ctx.strokeStyle = 'rgba(0,0,0,0.42)';
+    ctx.lineWidth = 0.9;
+    ctx.strokeRect(beamRightX - 2, y, bladeExt + 2, 9);
+  }
+
+  function drawCaliperBeamAndFixedJaws(ctx, breakdown) {
+    const spec = breakdown.spec;
+    const beamRightX = 865;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.28)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 4;
+
+    ctx.beginPath();
+    ctx.moveTo(CAL_JAW_FACE_X, 38);
+    ctx.lineTo(CAL_JAW_FACE_X - 6, 42);
+    ctx.bezierCurveTo(98, 66, 86, 92, 84, 120);
+    ctx.lineTo(72, 144);
+    ctx.lineTo(72, 274);
+    ctx.bezierCurveTo(72, 304, 92, 324, 114, 326);
+    ctx.lineTo(CAL_JAW_FACE_X, 326);
+    ctx.lineTo(CAL_JAW_FACE_X, CAL_BEAM_BOT);
+    ctx.lineTo(beamRightX, CAL_BEAM_BOT);
+    ctx.lineTo(beamRightX, CAL_BEAM_TOP);
+    ctx.lineTo(CAL_JAW_FACE_X, CAL_BEAM_TOP);
+    ctx.closePath();
+
+    ctx.fillStyle = makeVerticalGradient(ctx, 72, 40, 286, ['#ccd4db', '#f2f5fa', '#d6dbe3', '#b8bfc9']);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.32)';
+    ctx.fillRect(CAL_ZERO_X - 18, CAL_BEAM_TOP + 4, beamRightX - CAL_ZERO_X + 10, CAL_BEAM_BOT - CAL_BEAM_TOP - 8);
+
+    const tickBaseY = CAL_BEAM_BOT - 4;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (spec.system === 'metric') {
+      const pxPerMm = CAL_MAX_TRAVEL / 150;
+      for (let mm = 0; mm <= 200; mm++) {
+        const x = CAL_ZERO_X + mm * pxPerMm;
+        if (x > beamRightX - 8) break;
+        const isTen = mm % 10 === 0;
+        const isFive = mm % 5 === 0;
+        const h = isTen ? 20 : isFive ? 14 : 9.5;
+        ctx.beginPath();
+        ctx.moveTo(x, tickBaseY);
+        ctx.lineTo(x, tickBaseY - h);
+        ctx.strokeStyle = `rgba(0,0,0,${isTen ? 0.9 : 0.74})`;
+        ctx.lineWidth = isTen ? 1.15 : 0.75;
+        ctx.stroke();
+
+        if (isTen && mm <= 190) {
+          ctx.fillStyle = 'rgba(0,0,0,0.88)';
+          ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillText(String(mm), x, tickBaseY - 28);
+        }
+      }
+      ctx.fillStyle = 'rgba(0,0,0,0.65)';
+      ctx.font = '700 8.5px system-ui, sans-serif';
+      ctx.fillText('mm', beamRightX - 18, CAL_BEAM_TOP + 13);
+    } else {
+      const pxPerInch = CAL_MAX_TRAVEL / 6;
+      if (spec.kind === 'vernierCaliper') {
+        for (let i = 0; i <= 320; i++) {
+          const x = CAL_ZERO_X + i * (pxPerInch / 40);
+          if (x > beamRightX - 8) break;
+          const isInch = i % 40 === 0;
+          const isTenth = i % 4 === 0;
+          const h = isInch ? 22 : isTenth ? 15 : 8.5;
+          ctx.beginPath();
+          ctx.moveTo(x, tickBaseY);
+          ctx.lineTo(x, tickBaseY - h);
+          ctx.strokeStyle = `rgba(0,0,0,${isInch ? 0.92 : isTenth ? 0.8 : 0.62})`;
+          ctx.lineWidth = isInch ? 1.3 : isTenth ? 0.9 : 0.6;
+          ctx.stroke();
+
+          if (isInch) {
+            ctx.fillStyle = 'rgba(0,0,0,0.92)';
+            ctx.font = '800 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillText(String(i / 40), x, tickBaseY - 31);
+          } else if (isTenth && (i % 40) % 8 === 0) {
+            ctx.fillStyle = 'rgba(0,0,0,0.70)';
+            ctx.font = '600 7.2px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillText(String((i % 40) / 4), x, tickBaseY - 21);
+          }
+        }
+      } else {
+        for (let i = 0; i <= 80; i++) {
+          const x = CAL_ZERO_X + i * (pxPerInch / 10);
+          if (x > beamRightX - 8) break;
+          const isInch = i % 10 === 0;
+          const isHalf = i % 5 === 0;
+          const h = isInch ? 22 : isHalf ? 16 : 11;
+          ctx.beginPath();
+          ctx.moveTo(x, tickBaseY);
+          ctx.lineTo(x, tickBaseY - h);
+          ctx.strokeStyle = `rgba(0,0,0,${isInch ? 0.92 : 0.78})`;
+          ctx.lineWidth = isInch ? 1.35 : 0.9;
+          ctx.stroke();
+
+          if (isInch) {
+            ctx.fillStyle = 'rgba(0,0,0,0.92)';
+            ctx.font = '800 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillText(String(i / 10), x, tickBaseY - 31);
+          } else {
+            ctx.fillStyle = 'rgba(0,0,0,0.70)';
+            ctx.font = '600 7.4px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillText(String(i % 10), x, tickBaseY - 21);
+          }
+        }
+      }
+      ctx.fillStyle = 'rgba(0,0,0,0.65)';
+      ctx.font = '700 8.5px system-ui, sans-serif';
+      ctx.fillText('in', beamRightX - 16, CAL_BEAM_TOP + 13);
+    }
+  }
+
+  function drawCaliperSlider(ctx, state, calTravel) {
+    const { breakdown, spec } = state;
+    const jawX = CAL_JAW_FACE_X + calTravel;
+    const zeroX = CAL_ZERO_X + calTravel;
+    const carriageRightX = zeroX + (spec.kind === 'vernierCaliper' ? 174 : 168);
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.28)';
+    ctx.shadowBlur = 7;
+    ctx.shadowOffsetX = 1;
+    ctx.shadowOffsetY = 3;
+
+    ctx.beginPath();
+    ctx.moveTo(jawX, 38);
+    ctx.lineTo(jawX + 6, 42);
+    ctx.bezierCurveTo(jawX + 24, 66, jawX + 32, 92, jawX + 34, 118);
+    ctx.lineTo(carriageRightX, 118);
+    ctx.lineTo(carriageRightX, 214);
+    ctx.lineTo(jawX + 52, 214);
+    ctx.lineTo(jawX + 50, 274);
+    ctx.bezierCurveTo(jawX + 50, 304, jawX + 30, 324, jawX + 8, 326);
+    ctx.lineTo(jawX, 326);
+    ctx.closePath();
+
+    ctx.fillStyle = makeVerticalGradient(ctx, jawX, 40, 286, ['#c2c9d4', '#edf2f7', '#ccd4de', '#a8b0bd']);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = state.ratchetContactPulse ? '#ff9500' : 'rgba(0,0,0,0.48)';
+    ctx.lineWidth = state.ratchetContactPulse ? 1.8 : 1.2;
+    ctx.stroke();
+
+    // Window cutout exposing main beam inside slider
+    const wx = zeroX - 10;
+    const wy = CAL_BEAM_TOP + 1;
+    const ww = carriageRightX - zeroX + 6;
+    const wh = CAL_BEAM_BOT - CAL_BEAM_TOP - 3;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(wx, wy, ww, wh);
+    ctx.clip();
+    drawCaliperBeamAndFixedJaws(ctx, breakdown);
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(0,0,0,0.42)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(wx, wy, ww, wh);
+
+    // Top Locking Thumbscrew (clickable!)
+    const screwX = zeroX + 24;
+    fillCylinderMetal(ctx, screwX - 4, CAL_BEAM_TOP - 22, 8, 10, 1, 'normal');
+    roundedRectPath(ctx, screwX - 11, CAL_BEAM_TOP - 35, 22, 14, 3);
+    ctx.fillStyle = state.lockWarningPulse ? '#ef4444' : state.isLocked ? '#e04738' : '#b8bfc9';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = state.isLocked ? '#ef4444' : 'rgba(130,140,155,0.9)';
+    ctx.font = '700 7.5px system-ui, sans-serif';
+    ctx.fillText(state.isLocked ? 'LOCKED' : 'LOCK', screwX, CAL_BEAM_TOP - 43);
+
+    // Thumb roller
+    ctx.beginPath();
+    ctx.arc(carriageRightX - 13, 215, 11, 0, Math.PI * 2);
+    ctx.fillStyle = '#858c99';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.stroke();
+
+    const showGuide = state.showAlignmentGuides && !state.effectiveReadoutHidden;
+
+    if (spec.kind === 'vernierCaliper') {
+      const py = CAL_BEAM_BOT - 2;
+      const ph = 28;
+      ctx.fillStyle = makeVerticalGradient(ctx, wx, py, ph, ['#f0f2f7', '#d1d6e0']);
+      ctx.fillRect(wx, py, ww, ph);
+      ctx.strokeStyle = 'rgba(0,0,0,0.42)';
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(wx, py, ww, ph);
+
+      if (spec.system === 'metric') {
+        const pxPerMm = CAL_MAX_TRAVEL / 150;
+        for (let k = 0; k <= 50; k++) {
+          const x = zeroX + k * 0.98 * pxPerMm;
+          const isFive = k % 5 === 0;
+          const isMatch = showGuide && k === breakdown.vernierDivision;
+          const h = isFive ? 12.5 : 8;
+          ctx.beginPath();
+          ctx.moveTo(x, py);
+          ctx.lineTo(x, py + h);
+          ctx.strokeStyle = isMatch ? '#ff9500' : 'rgba(0,0,0,0.86)';
+          ctx.lineWidth = isMatch ? 1.8 : isFive ? 1.0 : 0.65;
+          ctx.stroke();
+          if (k % 10 === 0) {
+            ctx.fillStyle = isMatch ? '#ff9500' : 'rgba(0,0,0,0.86)';
+            ctx.font = '700 7.8px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillText(String((k / 5) % 10), x, py + 20);
+          }
+        }
+      } else {
+        const pxPerInch = CAL_MAX_TRAVEL / 6;
+        for (let k = 0; k <= 25; k++) {
+          const x = zeroX + k * 0.049 * pxPerInch;
+          const isFive = k % 5 === 0;
+          const isMatch = showGuide && k === breakdown.vernierDivision;
+          const h = isFive ? 12.5 : 8;
+          ctx.beginPath();
+          ctx.moveTo(x, py);
+          ctx.lineTo(x, py + h);
+          ctx.strokeStyle = isMatch ? '#ff9500' : 'rgba(0,0,0,0.86)';
+          ctx.lineWidth = isMatch ? 1.8 : isFive ? 1.0 : 0.7;
+          ctx.stroke();
+          if (isFive) {
+            ctx.fillStyle = isMatch ? '#ff9500' : 'rgba(0,0,0,0.86)';
+            ctx.font = '700 7.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillText(String(k), x, py + 20);
+          }
+        }
+      }
+    } else {
+      // Reference edge triangle + precision circular dial
+      ctx.beginPath();
+      ctx.moveTo(zeroX, CAL_BEAM_BOT - 3);
+      ctx.lineTo(zeroX - 5, CAL_BEAM_BOT + 8);
+      ctx.lineTo(zeroX + 5, CAL_BEAM_BOT + 8);
+      ctx.closePath();
+      ctx.fillStyle = '#2563eb';
+      ctx.fill();
+
+      drawPrecisionDial(ctx, zeroX + 84, 248, 62, breakdown, showGuide);
+    }
+  }
+
+  function drawPrecisionDial(ctx, cx, cy, r, breakdown, showGuide) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.32)';
+    ctx.shadowBlur = 7;
+    ctx.shadowOffsetY = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    const bGrad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    bGrad.addColorStop(0, '#c2c9d6');
+    bGrad.addColorStop(0.45, '#f5f7fc');
+    bGrad.addColorStop(1, '#707885');
+    ctx.fillStyle = bGrad;
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    const faceR = r * 0.88;
+    ctx.beginPath();
+    ctx.arc(cx, cy, faceR, 0, Math.PI * 2);
+    ctx.fillStyle = '#fafaf5';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < 100; i++) {
+      const ang = -Math.PI / 2 + (i / 100) * Math.PI * 2;
+      const isTen = i % 10 === 0;
+      const isFive = i % 5 === 0;
+      const isMatch = showGuide && i === breakdown.thimbleDivision;
+      const outerR = faceR - 2;
+      const innerR = outerR - (isTen ? faceR * 0.18 : isFive ? faceR * 0.13 : faceR * 0.08);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * innerR, cy + Math.sin(ang) * innerR);
+      ctx.lineTo(cx + Math.cos(ang) * outerR, cy + Math.sin(ang) * outerR);
+      ctx.strokeStyle = isMatch ? '#ff9500' : `rgba(0,0,0,${isTen ? 0.92 : 0.72})`;
+      ctx.lineWidth = isMatch ? 2.4 : isTen ? 1.5 : 0.8;
+      ctx.stroke();
+
+      if (isTen) {
+        const textR = faceR * 0.66;
+        ctx.fillStyle = 'rgba(0,0,0,0.88)';
+        ctx.font = `700 ${Math.max(8, faceR * 0.17).toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillText(String(i), cx + Math.cos(ang) * textR, cy + Math.sin(ang) * textR);
+      }
+    }
+
+    ctx.fillStyle = 'rgba(37,99,235,0.88)';
+    ctx.font = `700 ${Math.max(7, faceR * 0.13).toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(breakdown.spec.resolutionBadge, cx, cy + faceR * 0.28);
+
+    const nAng = -Math.PI / 2 + (breakdown.thimbleDivision / 100) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - Math.cos(nAng) * faceR * 0.22, cy - Math.sin(nAng) * faceR * 0.22);
+    ctx.lineTo(cx + Math.cos(nAng) * faceR * 0.84, cy + Math.sin(nAng) * faceR * 0.84);
+    ctx.strokeStyle = '#d6291f';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(2, faceR * 0.045);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, faceR * 0.085, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.86)';
+    ctx.fill();
+  }
+
   function drawCFrame(ctx, axisY, spec) {
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.34)';
@@ -1107,9 +1500,21 @@
     ctx.scale(dpr, dpr);
     const w = rect.width;
     const h = rect.height;
-    const junctionX = w * 0.57;
     const { breakdown, spec } = state;
     const showGuides = state.showAlignmentGuides && !state.effectiveReadoutHidden;
+
+    if (spec.kind === 'vernierCaliper') {
+      drawVernierCaliperLoupe(ctx, w, h, breakdown, showGuides);
+      ctx.restore();
+      return;
+    }
+    if (spec.kind === 'dialCaliper') {
+      drawDialCaliperLoupe(ctx, w, h, breakdown, showGuides);
+      ctx.restore();
+      return;
+    }
+
+    const junctionX = w * 0.57;
 
     // Metallic backgrounds
     ctx.fillStyle = makeVerticalGradient(ctx, 0, 0, h, ['#ccd1d9', '#f2f5f7', '#e3e6eb', '#b8bdc4']);
@@ -1313,6 +1718,243 @@
     }
 
     ctx.restore();
+  }
+
+  function drawVernierCaliperLoupe(ctx, w, h, breakdown, showGuides) {
+    const spec = breakdown.spec;
+    const seamY = h * 0.54;
+    ctx.fillStyle = makeVerticalGradient(ctx, 0, 0, seamY, ['#ccd4db', '#f2f5fa', '#dee3eb']);
+    ctx.fillRect(0, 0, w, seamY);
+    ctx.fillStyle = makeVerticalGradient(ctx, 0, seamY, h - seamY, ['#edf0f5', '#c7ccd6']);
+    ctx.fillRect(0, seamY, w, h - seamY);
+
+    const zeroX = w * 0.10;
+    const val = spec.valueFromTotalRawUnits(breakdown.totalRawUnits);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (spec.system === 'metric') {
+      const pxPerMm = (w * 0.82) / 49;
+      const startMm = Math.max(0, Math.floor(val) - 8);
+      const endMm = Math.min(200, Math.ceil(val) + 58);
+      for (let mm = startMm; mm <= endMm; mm++) {
+        const x = zeroX + (mm - val) * pxPerMm;
+        if (x < -10 || x > w + 10) continue;
+        const isTen = mm % 10 === 0;
+        const isFive = mm % 5 === 0;
+        const isBase = showGuides && mm === breakdown.sleeveMajorCount;
+        const isAligned = showGuides && mm === breakdown.coincidingThimbleMark;
+        const th = isTen ? 46 : isFive ? 32 : 21;
+        ctx.beginPath();
+        ctx.moveTo(x, seamY);
+        ctx.lineTo(x, seamY - th);
+        ctx.strokeStyle = isAligned ? '#ff9500' : isBase ? '#2563eb' : 'rgba(0,0,0,0.86)';
+        ctx.lineWidth = isAligned || isBase ? 2.4 : isTen ? 1.7 : 1.1;
+        ctx.stroke();
+
+        if (isTen || isBase) {
+          ctx.fillStyle = isBase ? '#2563eb' : 'rgba(0,0,0,0.9)';
+          ctx.font = `700 ${isTen ? 12 : 10}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          ctx.fillText(String(mm), x, seamY - (isTen ? 58 : 34));
+        }
+      }
+
+      for (let k = 0; k <= 50; k++) {
+        const x = zeroX + k * 0.98 * pxPerMm;
+        const isFive = k % 5 === 0;
+        const isMatch = showGuides && k === breakdown.vernierDivision;
+        const isZero = k === 0;
+        const th = isFive ? 34 : 21;
+        ctx.beginPath();
+        ctx.moveTo(x, seamY);
+        ctx.lineTo(x, seamY + th);
+        ctx.strokeStyle = isMatch ? '#ff9500' : isZero && showGuides ? '#2563eb' : 'rgba(0,0,0,0.86)';
+        ctx.lineWidth = isMatch || (isZero && showGuides) ? 2.4 : isFive ? 1.5 : 1.0;
+        ctx.stroke();
+
+        if (isFive) {
+          ctx.fillStyle = isMatch ? '#ff9500' : 'rgba(0,0,0,0.88)';
+          ctx.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillText(String((k / 5) % 10), x, seamY + 48);
+        }
+      }
+
+      if (showGuides) {
+        const matchX = zeroX + breakdown.vernierDivision * 0.98 * pxPerMm;
+        roundedRectPath(ctx, matchX - 4, seamY - 38, 8, 76, 4);
+        ctx.fillStyle = 'rgba(255,149,0,0.24)';
+        ctx.fill();
+      }
+    } else {
+      const pxPerInch = (w * 0.82) / 1.225;
+      const startQ = Math.max(0, Math.floor(val / 0.025) - 8);
+      const endQ = Math.min(320, Math.ceil((val + 1.35) / 0.025) + 6);
+      const baseQ = breakdown.sleeveMajorCount * 40 + breakdown.sleeveMinorCount;
+
+      for (let q = startQ; q <= endQ; q++) {
+        const x = zeroX + (q * 0.025 - val) * pxPerInch;
+        if (x < -10 || x > w + 10) continue;
+        const isInch = q % 40 === 0;
+        const isTenth = q % 4 === 0;
+        const isBase = showGuides && q === baseQ;
+        const isAligned = showGuides && q === breakdown.coincidingThimbleMark;
+        const th = isInch ? 48 : isTenth ? 33 : 21;
+        ctx.beginPath();
+        ctx.moveTo(x, seamY);
+        ctx.lineTo(x, seamY - th);
+        ctx.strokeStyle = isAligned ? '#ff9500' : isBase ? '#2563eb' : 'rgba(0,0,0,0.86)';
+        ctx.lineWidth = isAligned || isBase ? 2.4 : isInch ? 1.8 : 1.1;
+        ctx.stroke();
+
+        if (isInch) {
+          ctx.fillStyle = isBase ? '#2563eb' : 'rgba(0,0,0,0.92)';
+          ctx.font = '800 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillText(`${q / 40}"`, x, seamY - 60);
+        } else if (isTenth) {
+          ctx.fillStyle = isBase ? '#2563eb' : 'rgba(0,0,0,0.78)';
+          ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillText(String((q % 40) / 4), x, seamY - 45);
+        }
+      }
+
+      for (let k = 0; k <= 25; k++) {
+        const x = zeroX + k * 0.049 * pxPerInch;
+        const isFive = k % 5 === 0;
+        const isMatch = showGuides && k === breakdown.vernierDivision;
+        const isZero = k === 0;
+        const th = isFive ? 34 : 21;
+        ctx.beginPath();
+        ctx.moveTo(x, seamY);
+        ctx.lineTo(x, seamY + th);
+        ctx.strokeStyle = isMatch ? '#ff9500' : isZero && showGuides ? '#2563eb' : 'rgba(0,0,0,0.86)';
+        ctx.lineWidth = isMatch || (isZero && showGuides) ? 2.4 : isFive ? 1.6 : 1.1;
+        ctx.stroke();
+
+        if (isFive) {
+          ctx.fillStyle = isMatch ? '#ff9500' : 'rgba(0,0,0,0.88)';
+          ctx.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillText(String(k), x, seamY + 48);
+        }
+      }
+
+      if (showGuides) {
+        const matchX = zeroX + breakdown.vernierDivision * 0.049 * pxPerInch;
+        roundedRectPath(ctx, matchX - 4, seamY - 38, 8, 76, 4);
+        ctx.fillStyle = 'rgba(255,149,0,0.24)';
+        ctx.fill();
+      }
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(0, seamY);
+    ctx.lineTo(w, seamY);
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  function drawDialCaliperLoupe(ctx, w, h, breakdown, showGuides) {
+    const spec = breakdown.spec;
+    const splitX = w * 0.56;
+    const edgeX = splitX * 0.72;
+    const beamMidY = h * 0.62;
+    const val = spec.valueFromTotalRawUnits(breakdown.totalRawUnits);
+
+    ctx.fillStyle = makeVerticalGradient(ctx, 0, 0, h, ['#ccd4db', '#f2f5fa', '#d9dee6']);
+    ctx.fillRect(0, 0, splitX, h);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, edgeX, h);
+    ctx.clip();
+
+    ctx.beginPath();
+    ctx.moveTo(0, beamMidY);
+    ctx.lineTo(edgeX, beamMidY);
+    ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (spec.system === 'metric') {
+      const pxPerMm = 24;
+      const startMm = Math.max(0, Math.floor(val) - 14);
+      const endMm = Math.min(150, Math.ceil(val) + 1);
+      for (let mm = startMm; mm <= endMm; mm++) {
+        const x = edgeX - (val - mm) * pxPerMm;
+        if (x < -10 || x > edgeX + 0.25) continue;
+        const isTen = mm % 10 === 0;
+        const isFive = mm % 5 === 0;
+        const isActive = showGuides && mm === breakdown.sleeveMajorCount;
+        const th = isTen ? 46 : isFive ? 32 : 21;
+        ctx.beginPath();
+        ctx.moveTo(x, beamMidY);
+        ctx.lineTo(x, beamMidY - th);
+        ctx.strokeStyle = isActive ? '#2563eb' : 'rgba(0,0,0,0.86)';
+        ctx.lineWidth = isActive ? 2.5 : isTen ? 1.7 : 1.15;
+        ctx.stroke();
+
+        if (isTen || isActive) {
+          ctx.fillStyle = isActive ? '#2563eb' : 'rgba(0,0,0,0.9)';
+          ctx.font = `700 ${isTen ? 12.5 : 10.5}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          ctx.fillText(String(mm), x, beamMidY - (isTen ? 58 : 34));
+        }
+      }
+    } else {
+      const pxPerTenth = 34;
+      const totalTenths = val * 10;
+      const startT = Math.max(0, Math.floor(totalTenths) - 10);
+      const endT = Math.min(60, Math.ceil(totalTenths) + 1);
+      const activeT = breakdown.sleeveMajorCount * 10 + breakdown.sleeveMinorCount;
+      for (let t = startT; t <= endT; t++) {
+        const x = edgeX - (totalTenths - t) * pxPerTenth;
+        if (x < -10 || x > edgeX + 0.25) continue;
+        const isInch = t % 10 === 0;
+        const isHalf = t % 5 === 0;
+        const isActive = showGuides && t === activeT;
+        const th = isInch ? 48 : isHalf ? 34 : 23;
+        ctx.beginPath();
+        ctx.moveTo(x, beamMidY);
+        ctx.lineTo(x, beamMidY - th);
+        ctx.strokeStyle = isActive ? '#2563eb' : 'rgba(0,0,0,0.86)';
+        ctx.lineWidth = isActive ? 2.5 : isInch ? 1.8 : 1.2;
+        ctx.stroke();
+
+        ctx.fillStyle = isActive ? '#2563eb' : 'rgba(0,0,0,0.88)';
+        ctx.font = `700 ${isInch ? 13 : 10.5}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillText(isInch ? `${t / 10}"` : String(t % 10), x, beamMidY - (isInch ? 60 : 38));
+      }
+    }
+    ctx.restore();
+
+    // Slider reference block
+    const sGrad = ctx.createLinearGradient(edgeX, 0, splitX, 0);
+    sGrad.addColorStop(0, '#a3abb8');
+    sGrad.addColorStop(1, '#c7cfd9');
+    ctx.fillStyle = sGrad;
+    ctx.fillRect(edgeX, 0, splitX - edgeX, h);
+
+    ctx.beginPath();
+    ctx.moveTo(edgeX, 0);
+    ctx.lineTo(edgeX, h);
+    ctx.strokeStyle = showGuides ? '#2563eb' : 'rgba(0,0,0,0.6)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(0,0,0,0.62)';
+    ctx.font = '700 9.5px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('SLIDER', (edgeX + splitX) / 2, h * 0.48);
+    ctx.fillText('EDGE', (edgeX + splitX) / 2, h * 0.56);
+
+    // Right magnified dial
+    ctx.fillStyle = '#242933';
+    ctx.fillRect(splitX, 0, w - splitX, h);
+    const dialR = Math.min((w - splitX) * 0.43, h * 0.43);
+    drawPrecisionDial(ctx, splitX + (w - splitX) * 0.5, h * 0.54, dialR, breakdown, showGuides);
   }
 
   root.MicrometerRenderer = {
