@@ -45,6 +45,7 @@ struct InspectorSidebarView: View {
                     case .depth: return "DEPTH MEASUREMENT"
                     case .vernierCaliper: return "VERNIER CALIPER READING"
                     case .dialCaliper: return "DIAL CALIPER READING"
+                    case .dialIndicator: return "DIAL INDICATOR LIFT"
                     }
                 }()
                 Text(heading)
@@ -92,6 +93,7 @@ struct InspectorSidebarView: View {
                                 case .inside: return "Bore Contact"
                                 case .depth: return "Bottom Contact"
                                 case .vernierCaliper, .dialCaliper: return "Jaw Contact"
+                                case .dialIndicator: return "Tip Contact"
                                 }
                             }()
                             Label(cLabel, systemImage: "checkmark.circle.fill")
@@ -230,6 +232,7 @@ struct InspectorSidebarView: View {
             case .outside, .vernierCaliper, .dialCaliper: return "WORKPIECE / GAGE PART"
             case .inside: return "INTERNAL BORE / RING GAGE"
             case .depth: return "BLIND HOLE / STEP BLOCK"
+            case .dialIndicator: return "SURFACE GAGE / STEP BLOCK"
             }
         }()
         let noneTitle: String = {
@@ -238,6 +241,7 @@ struct InspectorSidebarView: View {
             case .inside: return "None (Free Head)"
             case .depth: return "None (Free Depth Rod)"
             case .vernierCaliper, .dialCaliper: return "None (Free Jaws)"
+            case .dialIndicator: return "None (Surface Plate Datum)"
             }
         }()
         let mysteryTitle: String = {
@@ -245,6 +249,7 @@ struct InspectorSidebarView: View {
             case .outside, .vernierCaliper, .dialCaliper: return "Random Mystery Part"
             case .inside: return "Random Mystery Bore"
             case .depth: return "Random Mystery Depth"
+            case .dialIndicator: return "Random Mystery Gage Block"
             }
         }()
         let placeholderTitle: String = {
@@ -252,6 +257,7 @@ struct InspectorSidebarView: View {
             case .outside, .vernierCaliper, .dialCaliper: return "Insert Sample Part…"
             case .inside: return "Insert Ring Gage / Bore…"
             case .depth: return "Place Blind Hole / Step…"
+            case .dialIndicator: return "Place Gage Block / Step…"
             }
         }()
         let clampTitle: String = {
@@ -260,6 +266,7 @@ struct InspectorSidebarView: View {
             case .inside: return "Expand to Bore Wall"
             case .depth: return "Plunge Rod to Bottom"
             case .vernierCaliper, .dialCaliper: return "Close Jaws onto Part"
+            case .dialIndicator: return "Seat Tip on Gage Block"
             }
         }()
         let clampIcon: String = {
@@ -267,6 +274,7 @@ struct InspectorSidebarView: View {
             case .outside, .vernierCaliper, .dialCaliper: return "arrow.right.to.line.compact"
             case .inside: return "arrow.left.and.right.circle"
             case .depth: return "arrow.left.to.line.compact"
+            case .dialIndicator: return "arrow.down.to.line.compact"
             }
         }()
 
@@ -332,6 +340,7 @@ struct InspectorSidebarView: View {
                         case .depth: return "Plunge the depth rod until it contacts the floor, then read Rod Offset + Covered Reversed Scale!"
                         case .vernierCaliper: return "Slide the jaws snugly onto the part, then read the main beam + coinciding vernier line!"
                         case .dialCaliper: return "Slide the jaws snugly onto the part, then read the main beam edge + dial needle!"
+                        case .dialIndicator: return "Seat the carbide ball on the gage block, then read the Revolution Counter + Main Dial Hand!"
                         }
                     }()
                     Text(hint)
@@ -390,6 +399,8 @@ struct InspectorSidebarView: View {
                         return "Read the main beam at the Vernier 0-mark, then add the exact coinciding Vernier line!"
                     case .dialCaliper:
                         return "Read the last passed beam division at the slider edge, then add the dial needle reading!"
+                    case .dialIndicator:
+                        return "Read the small Revolution Counter sub-dial first, then add the large Main Dial hand!"
                     }
                 }()
                 Text(extra)
@@ -479,6 +490,12 @@ struct InspectorSidebarView: View {
                     return "1. Read the last whole millimeter mark exposed to the LEFT of the slider reference edge.\n2. Read the circular dial needle (0–100; 1 full turn = 1.00 mm, each tick = 0.01 mm).\n3. Add Beam mm + Dial (× 0.01 mm)."
                 } else {
                     return "1. Read whole inches and 0.100\" tenths exposed to the LEFT of the slider reference edge.\n2. Read the circular dial needle (0–100; 1 full turn = 0.100\", each tick = 0.001\").\n3. Add Beam + Dial (× 0.001\")."
+                }
+            case .dialIndicator:
+                if viewModel.system == .metric {
+                    return "1. Read the small Revolution Counter sub-dial (0–10; each whole number = 1.00 mm of plunger lift).\n2. Read the large Main Dial hand (0–100; each graduation = 0.01 mm).\n3. Add Revolution Counter + Main Dial (e.g., 3 rev + 64 = 3.64 mm)."
+                } else {
+                    return "1. Read the small Revolution Counter sub-dial (0–10; each whole number = 0.100\" of plunger lift).\n2. Read the large Main Dial hand (0–100; each graduation = 0.001\").\n3. Add Revolution Counter + Main Dial (e.g., 3 rev + 68 = 0.368\")."
                 }
             case .outside, .inside, .depth:
                 let basePrefix: String = {

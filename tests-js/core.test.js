@@ -141,4 +141,25 @@ test('Dial Caliper Metric (0.01 mm) & Imperial (0.001 in) breakdowns and quiz', 
   assert.equal(evaluateQuiz('2.368"', 23680, id).isCorrect, true);
 });
 
+test('Dial Indicator Metric (0-10 mm) & Imperial (0-1 in) rev counter + main dial', () => {
+  const mi = new MicrometerSpec({ kind: 'dialIndicator', system: 'metric' });
+  assert.equal(mi.maxRawUnits, 10000);
+  assert.equal(mi.rangeBadge, '0–10 mm');
+  assert.equal(mi.resolutionBadge, '0.01 mm');
+  const mb = computeBreakdown(mi, 3640);
+  assert.equal(mb.sleeveMajorCount, 3);
+  assert.equal(mb.thimbleDivision, 64);
+  assert.equal(mb.formattedTotal, '3.64 mm');
+
+  const ii = new MicrometerSpec({ kind: 'dialIndicator', system: 'imperial' });
+  assert.equal(ii.rangeBadge, '0–1"');
+  const ib = computeBreakdown(ii, 3680);
+  assert.equal(ib.sleeveMajorCount, 3);
+  assert.equal(ib.thimbleDivision, 68);
+  assert.equal(ib.formattedTotal, '0.368"');
+
+  assert.equal(evaluateQuiz('3.64 mm', 3640, mi).isCorrect, true);
+  assert.equal(evaluateQuiz('0.368"', 3680, ii).isCorrect, true);
+});
+
 console.log('All JS metrology tests passed!');

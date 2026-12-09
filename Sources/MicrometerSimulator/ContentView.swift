@@ -20,8 +20,8 @@ struct ContentView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 390)
-                .help("Switch tool: Outside (⌘O), Inside (⌘I), Depth (⌘D), Vernier Caliper (⌘5), Dial Caliper (⌘6)")
+                .frame(width: 455)
+                .help("Switch tool: Outside (⌘O), Inside (⌘I), Depth (⌘D), Vernier Caliper (⌘5), Dial Caliper (⌘6), Dial Indicator (⌘7)")
 
                 Picker("System", selection: $viewModel.system) {
                     ForEach(MeasurementSystem.allCases) { sys in
@@ -123,6 +123,7 @@ struct ContentView: View {
                         case .inside: return "BORE WALL CONTACT"
                         case .depth: return "BOTTOM CONTACT"
                         case .vernierCaliper, .dialCaliper: return "JAW CONTACT"
+                        case .dialIndicator: return "TIP CONTACT"
                         }
                     }()
                     Label(contactTitle, systemImage: "dot.radiowaves.left.and.right")
@@ -148,7 +149,9 @@ struct ContentView: View {
                 } else {
                     Text(viewModel.kind.isCaliper
                          ? "Drag slider horizontally or scroll • Hold ⇧ for fine step • Click lock screw"
-                         : "Drag or scroll thimble • Hold ⇧ for micro-step • Click lock nut")
+                         : (viewModel.kind == .dialIndicator
+                            ? "Drag plunger up/down or scroll • Hold ⇧ for fine step • Click bezel lock"
+                            : "Drag or scroll thimble • Hold ⇧ for micro-step • Click lock nut"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -184,16 +187,17 @@ struct ContentView: View {
     private var controlsBar: some View {
         let spec = viewModel.spec
         let isCal = spec.kind.isCaliper
-        let coarseTitle: String = isCal
-            ? (spec.system == .metric ? "Beam (1.0 mm)" : "Beam (0.100\")")
+        let isInd = spec.kind == .dialIndicator
+        let coarseTitle: String = (isCal || isInd)
+            ? (spec.system == .metric ? (isInd ? "1 Rev (1.00 mm)" : "Beam (1.0 mm)") : (isInd ? "1 Rev (0.100\")" : "Beam (0.100\")"))
             : (spec.system == .metric ? "1 Rev (0.5 mm)" : "1 Rev (0.025\")")
-        let medTitle: String = isCal
+        let medTitle: String = (isCal || isInd)
             ? (spec.system == .metric ? "Step (0.10 mm)" : (spec.kind == .vernierCaliper ? "Step (0.005\")" : "Step (0.010\")"))
             : (spec.system == .metric ? "Thimble (0.01 mm)" : "Thimble (0.001\")")
-        let fineTitle: String = isCal
+        let fineTitle: String = (isCal || isInd)
             ? "Fine (\(spec.resolutionBadge))"
             : (spec.system == .metric ? "Vernier (0.001 mm)" : "Vernier (0.0001\")")
-        let showFineGroup = isCal || spec.scaleType == .vernier
+        let showFineGroup = isCal || isInd || spec.scaleType == .vernier
         let minSliderLabel = spec.formatTotal(totalRawUnits: spec.minTotalRawUnits)
         let maxSliderLabel = spec.formatTotal(totalRawUnits: spec.maxTotalRawUnits)
 

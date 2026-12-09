@@ -14,6 +14,10 @@
     return kind === 'vernierCaliper' || kind === 'dialCaliper';
   }
 
+  function isDialIndicatorKind(kind) {
+    return kind === 'dialIndicator';
+  }
+
   function usesRodsKind(kind) {
     return kind === 'inside' || kind === 'depth';
   }
@@ -32,6 +36,7 @@
       },
       rangeLabel(system, kind = 'inside') {
         if (kind === 'outside') return system === 'metric' ? '0–25 mm' : '0–1"';
+        if (kind === 'dialIndicator') return system === 'metric' ? '0–10 mm' : '0–1"';
         if (isCaliperKind(kind)) return system === 'metric' ? '0–150 mm' : '0–6"';
         if (kind === 'depth') {
           if (system === 'metric') {
@@ -95,8 +100,12 @@
       return isCaliperKind(this.kind);
     }
 
+    get isDialIndicator() {
+      return isDialIndicatorKind(this.kind);
+    }
+
     get isMicrometer() {
-      return !this.isCaliper;
+      return !this.isCaliper && !this.isDialIndicator;
     }
 
     get usesRods() {
@@ -109,6 +118,7 @@
 
     get maxRawUnits() {
       if (this.isCaliper) return this.system === 'metric' ? 150000 : 60000;
+      if (this.isDialIndicator) return 10000;
       return this.system === 'metric' ? 25000 : 10000;
     }
 
@@ -126,29 +136,29 @@
 
     get stepRawUnits() {
       if (this.kind === 'vernierCaliper') return this.system === 'metric' ? 20 : 10;
-      if (this.kind === 'dialCaliper') return 10;
+      if (this.kind === 'dialCaliper' || this.kind === 'dialIndicator') return 10;
       return this.scaleType === 'vernier' ? 1 : 10;
     }
 
     get rawUnitsPerRevolution() {
-      if (this.isCaliper) return 1000;
+      if (this.isCaliper || this.isDialIndicator) return 1000;
       return this.system === 'metric' ? 500 : 250;
     }
 
     get rawUnitsPerThimbleDivision() {
       if (this.kind === 'vernierCaliper') return this.system === 'metric' ? 100 : 50;
-      if (this.kind === 'dialCaliper') return 100;
+      if (this.kind === 'dialCaliper' || this.kind === 'dialIndicator') return 100;
       return 10;
     }
 
     get thimbleDivisionCount() {
-      if (this.kind === 'dialCaliper') return 100;
+      if (this.kind === 'dialCaliper' || this.kind === 'dialIndicator') return 100;
       if (this.kind === 'vernierCaliper') return this.system === 'metric' ? 50 : 25;
       return this.system === 'metric' ? 50 : 25;
     }
 
     get decimalPlaces() {
-      if (this.isCaliper) return this.system === 'metric' ? 2 : 3;
+      if (this.isCaliper || this.isDialIndicator) return this.system === 'metric' ? 2 : 3;
       if (this.system === 'metric') return this.scaleType === 'vernier' ? 3 : 2;
       return this.scaleType === 'vernier' ? 4 : 3;
     }
@@ -159,7 +169,7 @@
 
     get resolutionBadge() {
       if (this.kind === 'vernierCaliper') return this.system === 'metric' ? '0.02 mm' : '0.001"';
-      if (this.kind === 'dialCaliper') return this.system === 'metric' ? '0.01 mm' : '0.001"';
+      if (this.kind === 'dialCaliper' || this.kind === 'dialIndicator') return this.system === 'metric' ? '0.01 mm' : '0.001"';
       if (this.system === 'metric') return this.scaleType === 'vernier' ? '0.001 mm' : '0.01 mm';
       return this.scaleType === 'vernier' ? '0.0001"' : '0.001"';
     }
@@ -168,6 +178,7 @@
       const sys = this.system === 'metric' ? 'Metric' : 'Imperial';
       if (this.kind === 'vernierCaliper') return `${sys} Vernier Caliper (${this.rangeBadge})`;
       if (this.kind === 'dialCaliper') return `${sys} Dial Caliper (${this.rangeBadge})`;
+      if (this.kind === 'dialIndicator') return `${sys} Dial Indicator (${this.rangeBadge})`;
       const scale = this.scaleType === 'vernier' ? 'Vernier ' : '';
       const kindStr = this.kind === 'outside' ? 'Outside' : this.kind === 'inside' ? 'Inside' : 'Depth';
       return `${sys} ${scale}${kindStr} Micrometer (${this.rangeBadge})`;
@@ -376,6 +387,44 @@
           },
         ];
       }
+    } else if (spec.kind === 'dialIndicator') {
+      sleeveMajorCount = Math.floor(validRaw / 1000);
+      thimbleDivision = Math.floor((validRaw % 1000) / 10);
+      if (spec.system === 'metric') {
+        components = [
+          {
+            id: 'rev',
+            title: 'Rev Counter (1.00 mm)',
+            detail: `${sleeveMajorCount} full rev × 1.00 mm`,
+            formattedValue: `${sleeveMajorCount.toFixed(2)} mm`,
+            accent: 'sleeveMajor',
+          },
+          {
+            id: 'dial',
+            title: 'Main Dial (0.01 mm)',
+            detail: `Hand at ${thimbleDivision} × 0.01 mm`,
+            formattedValue: `${(thimbleDivision * 0.01).toFixed(2)} mm`,
+            accent: 'vernier',
+          },
+        ];
+      } else {
+        components = [
+          {
+            id: 'rev',
+            title: 'Rev Counter (0.100")',
+            detail: `${sleeveMajorCount} full rev × 0.100"`,
+            formattedValue: `${(sleeveMajorCount * 0.1).toFixed(3)}"`,
+            accent: 'sleeveMajor',
+          },
+          {
+            id: 'dial',
+            title: 'Main Dial (0.001")',
+            detail: `Hand at ${thimbleDivision} × 0.001"`,
+            formattedValue: `${(thimbleDivision * 0.001).toFixed(3)}"`,
+            accent: 'vernier',
+          },
+        ];
+      }
     } else {
       if (spec.kind === 'inside') {
         const offsetVal = spec.valueFromTotalRawUnits(spec.baseOffsetRawUnits);
@@ -492,7 +541,7 @@
       }
     }
 
-    const exactThimblePosition = spec.isCaliper ? thimbleDivision : thimbleDivision + vernierDivision / 10;
+    const exactThimblePosition = (spec.isCaliper || spec.isDialIndicator) ? thimbleDivision : thimbleDivision + vernierDivision / 10;
     const count = spec.thimbleDivisionCount;
     let coincidingThimbleMark;
     if (spec.kind === 'vernierCaliper') {
@@ -571,10 +620,20 @@
     ];
   }
 
+  const DIAL_INDICATOR_PRESETS = [
+    { id: 'ind-125', name: '1.25 mm Precision Shim', thicknessMm: 1.25, material: 'steel', kind: 'dialIndicator', isMystery: false },
+    { id: 'ind-254', name: '0.100" (2.54 mm) Master Block', thicknessMm: 2.54, material: 'ceramic', kind: 'dialIndicator', isMystery: false },
+    { id: 'ind-368', name: '3.68 mm Machined Step', thicknessMm: 3.68, material: 'brass', kind: 'dialIndicator', isMystery: false },
+    { id: 'ind-500', name: '5.00 mm Ceramic Gage Block', thicknessMm: 5.0, material: 'ceramic', kind: 'dialIndicator', isMystery: false },
+    { id: 'ind-635', name: '1/4" (6.35 mm) Parallels Step', thicknessMm: 6.35, material: 'anodizedAluminum', kind: 'dialIndicator', isMystery: false },
+    { id: 'ind-842', name: '8.42 mm Cam Lobe Lift', thicknessMm: 8.42, material: 'copper', kind: 'dialIndicator', isMystery: false },
+  ];
+
   function presetsForKind(kind) {
     if (kind === 'inside') return INSIDE_PRESETS;
     if (kind === 'depth') return DEPTH_PRESETS;
     if (isCaliperKind(kind)) return caliperPresets(kind);
+    if (kind === 'dialIndicator') return DIAL_INDICATOR_PRESETS;
     return OUTSIDE_PRESETS;
   }
 
@@ -588,6 +647,8 @@
         ? 'Mystery Machined Bore'
         : spec.kind === 'depth'
         ? 'Mystery Blind Hole / Step'
+        : spec.kind === 'dialIndicator'
+        ? 'Mystery Gage Step / Lift'
         : 'Mystery Machined Part';
     return {
       id: `mystery-${Math.random().toString(36).slice(2, 8)}`,
@@ -648,6 +709,7 @@
 
   return {
     isCaliperKind,
+    isDialIndicatorKind,
     usesRodsKind,
     EXTENSION_RODS,
     DEPTH_RODS,
@@ -659,6 +721,7 @@
     OUTSIDE_PRESETS,
     INSIDE_PRESETS,
     DEPTH_PRESETS,
+    DIAL_INDICATOR_PRESETS,
     presetsForKind,
     randomMysteryWorkpiece,
     evaluateQuiz,

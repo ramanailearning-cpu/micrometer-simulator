@@ -257,6 +257,37 @@ struct MicrometerCoreTests {
         #expect(QuizEvaluation.evaluate(userInput: "2.368\"", expectedRawUnits: 23_680, spec: id).isCorrect)
     }
 
+    @Test("Dial Indicator Metric (0-10 mm, 0.01 mm) & Imperial (0-1 in, 0.001 in) rev counter + main dial")
+    func dialIndicatorBreakdowns() {
+        let mi = MicrometerSpec(kind: .dialIndicator, system: .metric)
+        #expect(mi.maxRawUnits == 10_000)
+        #expect(mi.rangeBadge == "0–10 mm")
+        #expect(mi.resolutionBadge == "0.01 mm")
+
+        let mb = ReadingBreakdown(spec: mi, rawUnits: 3_640)
+        #expect(mb.sleeveMajorCount == 3)
+        #expect(mb.thimbleDivision == 64)
+        #expect(mb.formattedTotal == "3.64 mm")
+
+        let mMax = ReadingBreakdown(spec: mi, rawUnits: 10_000)
+        #expect(mMax.sleeveMajorCount == 10)
+        #expect(mMax.thimbleDivision == 0)
+        #expect(mMax.formattedTotal == "10.00 mm")
+
+        let ii = MicrometerSpec(kind: .dialIndicator, system: .imperial)
+        #expect(ii.maxRawUnits == 10_000)
+        #expect(ii.rangeBadge == "0–1\"")
+        #expect(ii.resolutionBadge == "0.001\"")
+
+        let ib = ReadingBreakdown(spec: ii, rawUnits: 3_680)
+        #expect(ib.sleeveMajorCount == 3)
+        #expect(ib.thimbleDivision == 68)
+        #expect(ib.formattedTotal == "0.368\"")
+
+        #expect(QuizEvaluation.evaluate(userInput: "3.64 mm", expectedRawUnits: 3_640, spec: mi).isCorrect)
+        #expect(QuizEvaluation.evaluate(userInput: "0.368\"", expectedRawUnits: 3_680, spec: ii).isCorrect)
+    }
+
     @Test("Quiz evaluation grades outside and inside readings accurately")
     func quizEvaluation() {
         let metricVernier = MicrometerSpec(kind: .outside, system: .metric, scaleType: .vernier)

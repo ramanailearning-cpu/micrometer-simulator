@@ -16,6 +16,8 @@ struct OpticalLoupeView: View {
                     drawVernierCaliperLoupe(in: &context, size: size, breakdown: breakdown, showGuides: showGuides)
                 case .dialCaliper:
                     drawDialCaliperLoupe(in: &context, size: size, breakdown: breakdown, showGuides: showGuides)
+                case .dialIndicator:
+                    drawDialIndicatorLoupe(in: &context, size: size, breakdown: breakdown, showGuides: showGuides)
                 case .outside, .inside, .depth:
                     drawMicrometerLoupe(in: &context, size: size, breakdown: breakdown, showGuides: showGuides)
                 }
@@ -34,6 +36,9 @@ struct OpticalLoupeView: View {
                                     ? Double(viewModel.spec.stepRawUnits) * 0.16
                                     : Double(viewModel.spec.stepRawUnits) * 0.85
                                 viewModel.applyContinuousDelta(Double(dominant) * factor)
+                            } else if viewModel.kind == .dialIndicator {
+                                let factor: Double = isShift ? 2.0 : 10.0
+                                viewModel.applyContinuousDelta(Double(-dy) * factor)
                             } else {
                                 let factor: Double = isShift
                                     ? (viewModel.scaleType == .vernier ? 0.12 : 0.6)
@@ -57,6 +62,8 @@ struct OpticalLoupeView: View {
                     factor = (isShift || isOption)
                         ? Double(viewModel.spec.stepRawUnits) * 0.15
                         : Double(viewModel.spec.stepRawUnits) * 0.75
+                } else if viewModel.kind == .dialIndicator {
+                    factor = (isShift || isOption) ? 2.0 : 10.0
                 } else {
                     factor = (isShift || isOption)
                         ? (viewModel.scaleType == .vernier ? 0.12 : 0.5)
@@ -72,6 +79,7 @@ struct OpticalLoupeView: View {
                         switch breakdown.spec.kind {
                         case .vernierCaliper: return "Magnified Vernier Scale Loupe"
                         case .dialCaliper: return "Magnified Beam & Dial Loupe"
+                        case .dialIndicator: return "Magnified Rev Counter & Main Dial Arc"
                         case .outside, .inside, .depth: return "3.5× Optical Scale Loupe"
                         }
                     }()
@@ -114,12 +122,15 @@ struct OpticalLoupeView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3.5)
                                 .background(Color.orange.opacity(0.92), in: Capsule())
-                        } else if breakdown.spec.kind == .dialCaliper {
+                        } else if breakdown.spec.kind == .dialCaliper || breakdown.spec.kind == .dialIndicator {
                             let dialVal = breakdown.thimbleDivision
                             let addStr = breakdown.spec.system == .metric
                                 ? String(format: "+%.2f mm", Double(dialVal) * 0.01)
                                 : String(format: "+%.3f\"", Double(dialVal) * 0.001)
-                            Text("Dial: \(dialVal) (\(addStr))")
+                            let prefix = breakdown.spec.kind == .dialIndicator
+                                ? "Rev \(breakdown.sleeveMajorCount) • Dial \(dialVal) (\(addStr))"
+                                : "Dial: \(dialVal) (\(addStr))"
+                            Text(prefix)
                                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                                 .foregroundStyle(.black)
                                 .padding(.horizontal, 8)
@@ -503,6 +514,123 @@ struct OpticalLoupeView: View {
 
         let capR = faceR * 0.08
         context.fill(Path(ellipseIn: CGRect(x: dialCenter.x - capR, y: dialCenter.y - capR, width: capR * 2, height: capR * 2)), with: .color(.black.opacity(0.88)))
+    }
+
+    // MARK: - Dial Indicator Dual Magnifier (Left = Enlarged Rev Counter, Right = Zoomed Main Dial Strip)
+
+    private func drawDialIndicatorLoupe(
+        in context: inout GraphicsContext,
+        size: CGSize,
+        breakdown: ReadingBreakdown,
+        showGuides: Bool
+    ) {
+        let spec = breakdown.spec
+        let splitX = size.width * 0.42
+
+        // Left: Enlarged Revolution Counter Sub-Dial (0...9 -> 10 full revs)
+        context.fill(Path(CGRect(x: 0, y: 0, width: splitX, height: size.height)), with: .color(Color(red: 0.14, green: 0.16, blue: 0.20)))
+        let subCenter = CGPoint(x: splitX * 0.5, y: size.height * 0.56)
+        let subR = min(splitX * 0.38, size.height * 0.37)
+
+        let subOuter = CGRect(x: subCenter.x - subR, y: subCenter.y - subR, width: subR * 2, height: subR * 2)
+        context.fill(Path(ellipseIn: subOuter), with: .color(Color(red: 0.96, green: 0.97, blue: 0.98)))
+        context.stroke(Path(ellipseIn: subOuter), with: .color(.white.opacity(0.4)), lineWidth: 2.0)
+
+        for r in 0..<10 {
+            let ang = -Double.pi / 2.0 + (Double(r) / 10.0) * 2.0 * Double.pi
+            let isActive = showGuides && r == (breakdown.sleeveMajorCount % 10)
+            let tick = Path { p in
+                p.move(to: CGPoint(x: subCenter.x + CGFloat(cos(ang)) * (subR - 11), y: subCenter.y + CGFloat(sin(ang)) * (subR - 11)))
+                p.addLine(to: CGPoint(x: subCenter.x + CGFloat(cos(ang)) * (subR - 2), y: subCenter.y + CGFloat(sin(ang)) * (subR - 2)))
+            }
+            context.stroke(tick, with: .color(isActive ? Color.blue : Color.black.opacity(0.82)), lineWidth: isActive ? 2.8 : 1.4)
+
+            let lbl = Text("\(r)")
+                .font(.system(size: max(10, subR * 0.22), weight: .bold, design: .monospaced))
+                .foregroundStyle(isActive ? Color.blue : Color.black.opacity(0.88))
+            context.draw(lbl, at: CGPoint(x: subCenter.x + CGFloat(cos(ang)) * (subR * 0.65), y: subCenter.y + CGFloat(sin(ang)) * (subR * 0.65)))
+        }
+
+        let revLabel = Text(spec.system == .metric ? "1 REV = 1.00 mm" : "1 REV = 0.100\"")
+            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+            .foregroundStyle(Color.blue.opacity(0.85))
+        context.draw(revLabel, at: CGPoint(x: subCenter.x, y: subCenter.y + subR * 0.28))
+
+        let subAng = -Double.pi / 2.0 + (Double(breakdown.rawUnits) / 10_000.0) * 2.0 * Double.pi
+        let subNeedle = Path { p in
+            p.move(to: CGPoint(x: subCenter.x - CGFloat(cos(subAng)) * subR * 0.18, y: subCenter.y - CGFloat(sin(subAng)) * subR * 0.18))
+            p.addLine(to: CGPoint(x: subCenter.x + CGFloat(cos(subAng)) * subR * 0.80, y: subCenter.y + CGFloat(sin(subAng)) * subR * 0.80))
+        }
+        context.stroke(subNeedle, with: .color(Color.blue), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+        context.fill(Path(ellipseIn: CGRect(x: subCenter.x - 4, y: subCenter.y - 4, width: 8, height: 8)), with: .color(.black))
+
+        // Right: Magnified Main Dial Strip centered on the active main needle division (±16 divisions!)
+        let rightRect = CGRect(x: splitX, y: 0, width: size.width - splitX, height: size.height)
+        context.fill(
+            Path(rightRect),
+            with: .linearGradient(
+                Gradient(colors: [
+                    Color(red: 0.985, green: 0.985, blue: 0.965),
+                    Color(red: 0.94, green: 0.94, blue: 0.92)
+                ]),
+                startPoint: CGPoint(x: splitX, y: 0),
+                endPoint: CGPoint(x: splitX, y: size.height)
+            )
+        )
+
+        let centerX = splitX + (size.width - splitX) * 0.5
+        let scaleY = size.height * 0.54
+        let pxPerDiv = (size.width - splitX) / 28.0
+        let activeDiv = breakdown.thimbleDivision
+
+        context.drawLayer { strip in
+            strip.clip(to: Path(rightRect))
+
+            // Horizontal baseline
+            let base = Path { p in
+                p.move(to: CGPoint(x: splitX, y: scaleY))
+                p.addLine(to: CGPoint(x: size.width, y: scaleY))
+            }
+            strip.stroke(base, with: .color(.black.opacity(0.35)), lineWidth: 1.0)
+
+            for delta in -16...16 {
+                let div = ((activeDiv + delta) % 100 + 100) % 100
+                let x = centerX + CGFloat(delta) * pxPerDiv
+                let isTen = div % 10 == 0
+                let isFive = div % 5 == 0
+                let isMatch = showGuides && delta == 0
+                let h: CGFloat = isTen ? 42 : (isFive ? 28 : 18)
+
+                let tick = Path { p in
+                    p.move(to: CGPoint(x: x, y: scaleY))
+                    p.addLine(to: CGPoint(x: x, y: scaleY - h))
+                }
+                strip.stroke(
+                    tick,
+                    with: .color(isMatch ? Color.orange : Color.black.opacity(isTen ? 0.92 : 0.74)),
+                    lineWidth: isMatch ? 2.8 : (isTen ? 1.8 : 1.1)
+                )
+
+                if isTen || isFive || isMatch {
+                    let lbl = Text("\(div)")
+                        .font(.system(size: isTen ? 13 : 10, weight: (isTen || isMatch) ? .bold : .medium, design: .monospaced))
+                        .foregroundStyle(isMatch ? Color.orange : Color.black.opacity(isTen ? 0.92 : 0.65))
+                    strip.draw(lbl, at: CGPoint(x: x, y: scaleY - (isTen ? 54 : 38)))
+                }
+            }
+
+            // Fixed red precision needle tip pointing straight up to the active division at centerX
+            let needleTip = Path { p in
+                p.move(to: CGPoint(x: centerX, y: size.height - 10))
+                p.addLine(to: CGPoint(x: centerX, y: scaleY - 30))
+            }
+            strip.stroke(needleTip, with: .color(Color(red: 0.86, green: 0.16, blue: 0.12)), style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
+
+            if showGuides {
+                let glow = CGRect(x: centerX - 5, y: scaleY - 46, width: 10, height: 54)
+                strip.fill(Path(roundedRect: glow, cornerRadius: 5), with: .color(Color.orange.opacity(0.22)))
+            }
+        }
     }
 
     // MARK: - Micrometer Optical Loupe

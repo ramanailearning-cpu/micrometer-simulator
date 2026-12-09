@@ -33,7 +33,7 @@ struct MicrometerCanvasView: View {
     private var activeAxisY: CGFloat {
         switch viewModel.kind {
         case .outside: return outsideAxisY
-        case .inside, .vernierCaliper, .dialCaliper: return insideAxisY
+        case .inside, .vernierCaliper, .dialCaliper, .dialIndicator: return insideAxisY
         case .depth: return depthAxisY
         }
     }
@@ -151,6 +151,15 @@ struct MicrometerCanvasView: View {
                             warningPulse: viewModel.lockWarningPulse,
                             contactPulse: viewModel.ratchetContactPulse
                         )
+
+                    case .dialIndicator:
+                        drawDialIndicatorAssembly(
+                            in: &context,
+                            breakdown: breakdown,
+                            isLocked: viewModel.isLocked,
+                            warningPulse: viewModel.lockWarningPulse,
+                            contactPulse: viewModel.ratchetContactPulse
+                        )
                     }
                 }
                 .contentShape(Rectangle())
@@ -174,6 +183,8 @@ struct MicrometerCanvasView: View {
                         } else {
                             baseScale = viewModel.system == .metric ? 40.0 : 18.0
                         }
+                    } else if viewModel.kind == .dialIndicator {
+                        baseScale = (isShift || isOption) ? 2.5 : 16.0
                     } else if isShift || isOption {
                         baseScale = viewModel.scaleType == .vernier ? 0.16 : 0.65
                     } else {
@@ -218,6 +229,11 @@ struct MicrometerCanvasView: View {
             let rect = CGRect(x: screwX - 22, y: caliperBeamTopY - 40, width: 44, height: 42)
             return rect.contains(pt)
         }
+        if viewModel.kind == .dialIndicator {
+            // Bezel lock knob on right side of indicator dial (x = 580, y = 132)
+            let rect = CGRect(x: 556, y: 106, width: 52, height: 52)
+            return rect.contains(pt)
+        }
         let rect = CGRect(x: lockCenterX - 24, y: activeAxisY - 56, width: 48, height: 112)
         return rect.contains(pt)
     }
@@ -255,11 +271,14 @@ struct MicrometerCanvasView: View {
 
         let delta: Double
         if viewModel.kind.isCaliper {
-            // Direct 1:1 horizontal sliding on caliper jaws/carriage; Shift slows to micro-step
             let rawPerPx = Double(viewModel.spec.maxRawUnits) / Double(caliperMaxTravelPx)
             let speed = isShift ? 0.06 : 1.0
             let dominantDrag = abs(dx) >= abs(dy) ? dx : dy
             delta = Double(dominantDrag) * rawPerPx * speed / Double(max(layout.scale, 0.25))
+        } else if viewModel.kind == .dialIndicator {
+            // Dragging UP compresses the plunger upward (increases reading)
+            let sens = isShift ? 3.5 : 22.0
+            delta = Double(-dy) * sens / Double(max(layout.scale, 0.25))
         } else if abs(dx) > abs(dy) * 1.4 {
             let signedDx = viewModel.kind == .depth ? -dx : dx
             delta = Double(signedDx) * horizontalSensitivity / Double(max(layout.scale, 0.25))
@@ -945,6 +964,306 @@ struct MicrometerCanvasView: View {
             .font(.system(size: 10, weight: .semibold, design: .monospaced))
             .foregroundStyle(.secondary)
         context.draw(lbl, at: CGPoint(x: max(185, (leftX + depthBaseFaceX) * 0.5), y: guideY + 16))
+    }
+
+    // MARK: - Drawing: Plunger Dial Indicator + Magnetic Stand & Granite Plate
+
+    private func drawDialIndicatorAssembly(
+        in context: inout GraphicsContext,
+        breakdown: ReadingBreakdown,
+        isLocked: Bool,
+        warningPulse: Bool,
+        contactPulse: Bool
+    ) {
+        let spec = breakdown.spec
+        let cx: CGFloat = 480
+        let cy: CGFloat = 132
+        let bezelR: CGFloat = 92
+        let plateTopY: CGFloat = 312
+        let maxPlungerPx: CGFloat = 50
+        let plungerShift = CGFloat(breakdown.normalizedOpening) * maxPlungerPx
+        let tipY = plateTopY - plungerShift
+
+        // 1. Precision Black Granite Surface Plate
+        let plateRect = CGRect(x: 110, y: plateTopY, width: 740, height: 30)
+        let platePath = Path(roundedRect: plateRect, cornerRadius: 4)
+        context.fill(
+            platePath,
+            with: .linearGradient(
+                Gradient(colors: [
+                    Color(red: 0.22, green: 0.24, blue: 0.27),
+                    Color(red: 0.14, green: 0.15, blue: 0.18),
+                    Color(red: 0.09, green: 0.10, blue: 0.12)
+                ]),
+                startPoint: CGPoint(x: plateRect.minX, y: plateRect.minY),
+                endPoint: CGPoint(x: plateRect.minX, y: plateRect.maxY)
+            )
+        )
+        context.stroke(platePath, with: .color(.white.opacity(0.18)), lineWidth: 1.0)
+        let plateLbl = Text("GRANITE SURFACE PLATE (DATUM ZERO)")
+            .font(.system(size: 8.5, weight: .bold, design: .rounded))
+            .foregroundStyle(.white.opacity(0.45))
+        context.draw(plateLbl, at: CGPoint(x: 720, y: plateTopY + 15))
+
+        // 2. Magnetic Base & Indicator Stand (left side)
+        let magBase = CGRect(x: 168, y: plateTopY - 62, width: 92, height: 62)
+        let magPath = Path(roundedRect: magBase, cornerRadius: 5)
+        context.fill(
+            magPath,
+            with: .linearGradient(
+                Gradient(colors: [
+                    Color(red: 0.68, green: 0.16, blue: 0.14),
+                    Color(red: 0.48, green: 0.10, blue: 0.09)
+                ]),
+                startPoint: CGPoint(x: magBase.minX, y: magBase.minY),
+                endPoint: CGPoint(x: magBase.minX, y: magBase.maxY)
+            )
+        )
+        context.stroke(magPath, with: .color(.black.opacity(0.5)), lineWidth: 1.1)
+        let magSwitch = CGRect(x: magBase.midX - 16, y: magBase.midY - 11, width: 32, height: 22)
+        context.fill(Path(roundedRect: magSwitch, cornerRadius: 11), with: .color(.black.opacity(0.55)))
+        let magText = Text("ON")
+            .font(.system(size: 8, weight: .heavy, design: .rounded))
+            .foregroundStyle(.white.opacity(0.9))
+        context.draw(magText, at: CGPoint(x: magSwitch.midX, y: magSwitch.midY))
+
+        // Vertical stand column + horizontal clamp arm holding indicator stem
+        let columnRect = CGRect(x: 208, y: 54, width: 13, height: plateTopY - 62 - 54)
+        fillCylinderMetal(in: &context, rect: columnRect, cornerRadius: 2, shiny: true)
+        context.stroke(Path(columnRect), with: .color(.black.opacity(0.35)), lineWidth: 0.9)
+
+        let armRect = CGRect(x: 214, y: 230, width: cx - 214, height: 11)
+        fillCylinderMetal(in: &context, rect: armRect, cornerRadius: 2, shiny: true)
+        context.stroke(Path(armRect), with: .color(.black.opacity(0.35)), lineWidth: 0.9)
+
+        let knuckle = CGRect(x: 201, y: 222, width: 28, height: 27)
+        context.fill(Path(roundedRect: knuckle, cornerRadius: 4), with: .color(Color(red: 0.22, green: 0.25, blue: 0.30)))
+        context.stroke(Path(roundedRect: knuckle, cornerRadius: 4), with: .color(.black.opacity(0.5)), lineWidth: 1.0)
+
+        // 3. Gage Block / Step Workpiece resting on granite surface plate under the contact tip
+        if let wp = viewModel.activeWorkpiece, wp.kind == .dialIndicator {
+            let stopUnits = spec.rawUnits(fromMillimeters: wp.thicknessMm)
+            let blockH = max(5, CGFloat(Double(stopUnits) / Double(spec.maxRawUnits)) * maxPlungerPx)
+            let blockRect = CGRect(x: cx - 64, y: plateTopY - blockH, width: 128, height: blockH)
+            let bPath = Path(roundedRect: blockRect, cornerRadius: 2)
+            context.fill(
+                bPath,
+                with: .linearGradient(
+                    Gradient(colors: materialColors(for: wp.material)),
+                    startPoint: CGPoint(x: blockRect.minX, y: blockRect.minY),
+                    endPoint: CGPoint(x: blockRect.minX, y: blockRect.maxY)
+                )
+            )
+            context.stroke(bPath, with: .color(.black.opacity(0.55)), lineWidth: 1.1)
+
+            if abs(tipY - blockRect.minY) < 1.5 {
+                let glow = Path { p in
+                    p.move(to: CGPoint(x: cx - 16, y: blockRect.minY))
+                    p.addLine(to: CGPoint(x: cx + 16, y: blockRect.minY))
+                }
+                context.stroke(glow, with: .color(Color.orange), lineWidth: 3.0)
+            }
+
+            if blockH > 16 {
+                let lbl = Text(wp.isMystery ? "?" : wp.name.uppercased())
+                    .font(.system(size: wp.isMystery ? 12 : 7.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(wp.material == .ceramic || wp.material == .anodizedAluminum ? Color.white.opacity(0.88) : Color.black.opacity(0.65))
+                context.draw(lbl, at: CGPoint(x: blockRect.midX, y: blockRect.midY))
+            }
+        }
+
+        // 4. Top Dust Cap / Lifting Knob (rises UP in 1:1 lockstep with plunger!)
+        let capBaseY = cy - bezelR - 22 - plungerShift * 0.45
+        let capNeck = CGRect(x: cx - 7, y: capBaseY + 12, width: 14, height: (cy - bezelR) - (capBaseY + 12) + 4)
+        fillCylinderMetal(in: &context, rect: capNeck, cornerRadius: 1, shiny: true)
+        let capTop = CGRect(x: cx - 11, y: capBaseY, width: 22, height: 14)
+        fillCylinderMetal(in: &context, rect: capTop, cornerRadius: 4)
+        context.stroke(Path(roundedRect: capTop, cornerRadius: 4), with: .color(.black.opacity(0.45)), lineWidth: 1.0)
+
+        // 5. Bottom Mounting Stem (8 mm / 3/8") + Sliding Plunger + Carbide Ball Contact Tip
+        let stemRect = CGRect(x: cx - 10, y: cy + bezelR - 4, width: 20, height: 34)
+        fillCylinderMetal(in: &context, rect: stemRect, cornerRadius: 2)
+        context.stroke(Path(stemRect), with: .color(.black.opacity(0.42)), lineWidth: 1.0)
+
+        // Plunger spindle extending down from stem to carbide ball tip
+        let plungerTopY = cy + bezelR + 28
+        let plungerH = max(6, tipY - 5 - plungerTopY)
+        let plungerRect = CGRect(x: cx - 4.5, y: plungerTopY, width: 9, height: plungerH)
+        fillCylinderMetal(in: &context, rect: plungerRect, cornerRadius: 1, shiny: true)
+        context.stroke(Path(plungerRect), with: .color(.black.opacity(0.4)), lineWidth: 0.8)
+
+        // Hardened spherical carbide contact ball touching the surface/gage block at y = tipY
+        let ballRect = CGRect(x: cx - 5.5, y: tipY - 10, width: 11, height: 10)
+        context.fill(Path(ellipseIn: ballRect), with: .color(Color(red: 0.25, green: 0.28, blue: 0.34)))
+        context.stroke(
+            Path(ellipseIn: ballRect),
+            with: .color(contactPulse ? Color.orange : Color.black.opacity(0.6)),
+            lineWidth: contactPulse ? 2.0 : 0.9
+        )
+
+        // 6. Clickable Bezel Lock Knob (right edge of dial bezel)
+        let lockStem = CGRect(x: cx + bezelR - 2, y: cy - 5, width: 12, height: 10)
+        let lockKnob = CGRect(x: cx + bezelR + 8, y: cy - 12, width: 15, height: 24)
+        fillCylinderMetal(in: &context, rect: lockStem, cornerRadius: 1)
+        let lockColor: Color = warningPulse ? .red : (isLocked ? Color(red: 0.88, green: 0.28, blue: 0.22) : Color(red: 0.72, green: 0.75, blue: 0.80))
+        context.fill(Path(roundedRect: lockKnob, cornerRadius: 4), with: .color(lockColor))
+        context.stroke(Path(roundedRect: lockKnob, cornerRadius: 4), with: .color(.black.opacity(0.5)), lineWidth: 1.0)
+        let lockTxt = Text(isLocked ? "LOCKED" : "LOCK")
+            .font(.system(size: 7.5, weight: .bold, design: .rounded))
+            .foregroundStyle(isLocked ? Color.red : Color.secondary)
+        context.draw(lockTxt, at: CGPoint(x: cx + bezelR + 16, y: cy + 22))
+
+        // 7. Main Circular AGD Group 2 Dial Face + Inset Revolution Counter Sub-Dial!
+        let showGuide = viewModel.showAlignmentGuides && !viewModel.effectiveReadoutHidden
+        drawDialIndicatorFace(in: &context, center: CGPoint(x: cx, y: cy), radius: bezelR, breakdown: breakdown, showGuides: showGuide)
+
+        // 8. Plunger Travel Dimension Indicator on the right
+        let guideX = cx + 125
+        let wTop = Path { p in
+            p.move(to: CGPoint(x: cx + 10, y: tipY))
+            p.addLine(to: CGPoint(x: guideX + 8, y: tipY))
+        }
+        let wBot = Path { p in
+            p.move(to: CGPoint(x: cx + 68, y: plateTopY))
+            p.addLine(to: CGPoint(x: guideX + 8, y: plateTopY))
+        }
+        context.stroke(wTop, with: .color(.secondary.opacity(0.40)), style: StrokeStyle(lineWidth: 1.0, dash: [3, 3]))
+        context.stroke(wBot, with: .color(.secondary.opacity(0.40)), style: StrokeStyle(lineWidth: 1.0, dash: [3, 3]))
+
+        if plateTopY - tipY > 10 {
+            let vArrow = Path { p in
+                p.move(to: CGPoint(x: guideX, y: tipY + 2))
+                p.addLine(to: CGPoint(x: guideX, y: plateTopY - 2))
+            }
+            context.stroke(vArrow, with: .color(.orange.opacity(0.85)), lineWidth: 1.8)
+        }
+
+        let travelStr = viewModel.effectiveReadoutHidden
+            ? "PLUNGER LIFT"
+            : "LIFT: \(breakdown.formattedTotal)"
+        let travelLbl = Text(travelStr)
+            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+            .foregroundStyle(.secondary)
+        context.draw(travelLbl, at: CGPoint(x: guideX + 78, y: (tipY + plateTopY) * 0.5))
+    }
+
+    private func drawDialIndicatorFace(
+        in context: inout GraphicsContext,
+        center: CGPoint,
+        radius: CGFloat,
+        breakdown: ReadingBreakdown,
+        showGuides: Bool
+    ) {
+        // Knurled stainless bezel
+        let bezelRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        context.drawLayer { l in
+            l.addFilter(.shadow(color: .black.opacity(0.34), radius: 7, x: 0, y: 4))
+            l.fill(
+                Path(ellipseIn: bezelRect),
+                with: .linearGradient(
+                    Gradient(colors: [
+                        Color(red: 0.78, green: 0.81, blue: 0.86),
+                        Color(red: 0.97, green: 0.98, blue: 1.00),
+                        Color(red: 0.62, green: 0.65, blue: 0.71),
+                        Color(red: 0.42, green: 0.45, blue: 0.50)
+                    ]),
+                    startPoint: CGPoint(x: bezelRect.minX, y: bezelRect.minY),
+                    endPoint: CGPoint(x: bezelRect.maxX, y: bezelRect.maxY)
+                )
+            )
+        }
+        context.stroke(Path(ellipseIn: bezelRect), with: .color(.black.opacity(0.55)), lineWidth: 1.4)
+
+        // Crisp watch-grade white dial face
+        let faceR = radius * 0.88
+        let faceRect = CGRect(x: center.x - faceR, y: center.y - faceR, width: faceR * 2, height: faceR * 2)
+        context.fill(Path(ellipseIn: faceRect), with: .color(Color(red: 0.985, green: 0.985, blue: 0.965)))
+        context.stroke(Path(ellipseIn: faceRect), with: .color(.black.opacity(0.38)), lineWidth: 1.0)
+
+        // 100 outer precision graduations (0...99)
+        for i in 0..<100 {
+            let angle = -Double.pi / 2.0 + (Double(i) / 100.0) * 2.0 * Double.pi
+            let isTen = i % 10 == 0
+            let isFive = i % 5 == 0
+            let isMatch = showGuides && i == breakdown.thimbleDivision
+            let outerR = faceR - 2.5
+            let innerR = outerR - (isTen ? faceR * 0.165 : (isFive ? faceR * 0.12 : faceR * 0.075))
+
+            let tick = Path { p in
+                p.move(to: CGPoint(x: center.x + CGFloat(cos(angle)) * innerR, y: center.y + CGFloat(sin(angle)) * innerR))
+                p.addLine(to: CGPoint(x: center.x + CGFloat(cos(angle)) * outerR, y: center.y + CGFloat(sin(angle)) * outerR))
+            }
+            context.stroke(
+                tick,
+                with: .color(isMatch ? Color.orange : Color.black.opacity(isTen ? 0.92 : 0.72)),
+                lineWidth: isMatch ? 2.5 : (isTen ? 1.5 : 0.8)
+            )
+
+            if isTen {
+                let textR = faceR * 0.71
+                let lbl = Text("\(i)")
+                    .font(.system(size: max(9, faceR * 0.145), weight: .bold, design: .monospaced))
+                    .foregroundStyle(isMatch ? Color.orange : Color.black.opacity(0.90))
+                context.draw(lbl, at: CGPoint(x: center.x + CGFloat(cos(angle)) * textR, y: center.y + CGFloat(sin(angle)) * textR))
+            }
+        }
+
+        // Inset Revolution Counter Sub-Dial (0...9 -> 10 full revolutions!)
+        let subCenter = CGPoint(x: center.x - faceR * 0.28, y: center.y - faceR * 0.20)
+        let subR = faceR * 0.27
+        let subRect = CGRect(x: subCenter.x - subR, y: subCenter.y - subR, width: subR * 2, height: subR * 2)
+        context.fill(Path(ellipseIn: subRect), with: .color(Color(red: 0.94, green: 0.95, blue: 0.97)))
+        context.stroke(Path(ellipseIn: subRect), with: .color(.black.opacity(0.40)), lineWidth: 0.9)
+
+        for r in 0..<10 {
+            let ang = -Double.pi / 2.0 + (Double(r) / 10.0) * 2.0 * Double.pi
+            let isActiveRev = showGuides && r == (breakdown.sleeveMajorCount % 10)
+            let tick = Path { p in
+                p.move(to: CGPoint(x: subCenter.x + CGFloat(cos(ang)) * (subR - 5), y: subCenter.y + CGFloat(sin(ang)) * (subR - 5)))
+                p.addLine(to: CGPoint(x: subCenter.x + CGFloat(cos(ang)) * (subR - 1), y: subCenter.y + CGFloat(sin(ang)) * (subR - 1)))
+            }
+            context.stroke(tick, with: .color(isActiveRev ? Color.blue : Color.black.opacity(0.75)), lineWidth: isActiveRev ? 1.8 : 0.9)
+
+            if r % 2 == 0 || isActiveRev {
+                let lbl = Text("\(r)")
+                    .font(.system(size: max(6.5, subR * 0.30), weight: .bold, design: .monospaced))
+                    .foregroundStyle(isActiveRev ? Color.blue : Color.black.opacity(0.82))
+                context.draw(lbl, at: CGPoint(x: subCenter.x + CGFloat(cos(ang)) * (subR * 0.62), y: subCenter.y + CGFloat(sin(ang)) * (subR * 0.62)))
+            }
+        }
+
+        // Geared continuous revolution counter hand (1 full rev of sub-dial = 10 main revolutions)
+        let subAngle = -Double.pi / 2.0 + (Double(breakdown.rawUnits) / 10_000.0) * 2.0 * Double.pi
+        let subHand = Path { p in
+            p.move(to: subCenter)
+            p.addLine(to: CGPoint(x: subCenter.x + CGFloat(cos(subAngle)) * (subR * 0.78), y: subCenter.y + CGFloat(sin(subAngle)) * (subR * 0.78)))
+        }
+        context.stroke(subHand, with: .color(Color.blue), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+        context.fill(Path(ellipseIn: CGRect(x: subCenter.x - 2.5, y: subCenter.y - 2.5, width: 5, height: 5)), with: .color(.black))
+
+        // Dial legends (right & bottom of center)
+        let resLbl = Text(breakdown.spec.resolutionBadge)
+            .font(.system(size: max(8, faceR * 0.12), weight: .bold, design: .monospaced))
+            .foregroundStyle(Color.blue.opacity(0.88))
+        context.draw(resLbl, at: CGPoint(x: center.x + faceR * 0.28, y: center.y - faceR * 0.16))
+
+        let rangeLbl = Text(breakdown.spec.rangeBadge)
+            .font(.system(size: max(7.5, faceR * 0.105), weight: .semibold, design: .monospaced))
+            .foregroundStyle(.black.opacity(0.65))
+        context.draw(rangeLbl, at: CGPoint(x: center.x, y: center.y + faceR * 0.36))
+
+        // Main counterbalanced precision hand
+        let needleAngle = -Double.pi / 2.0 + (Double(breakdown.thimbleDivision) / 100.0) * 2.0 * Double.pi
+        let tipR = faceR * 0.86
+        let tailR = faceR * 0.24
+        let needle = Path { p in
+            p.move(to: CGPoint(x: center.x - CGFloat(cos(needleAngle)) * tailR, y: center.y - CGFloat(sin(needleAngle)) * tailR))
+            p.addLine(to: CGPoint(x: center.x + CGFloat(cos(needleAngle)) * tipR, y: center.y + CGFloat(sin(needleAngle)) * tipR))
+        }
+        context.stroke(needle, with: .color(Color(red: 0.84, green: 0.16, blue: 0.12)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+
+        let capR = faceR * 0.08
+        context.fill(Path(ellipseIn: CGRect(x: center.x - capR, y: center.y - capR, width: capR * 2, height: capR * 2)), with: .color(.black.opacity(0.88)))
     }
 
     // MARK: - Drawing: Vernier Caliper & Dial Caliper

@@ -44,6 +44,11 @@ struct MicrometerSimulatorApp: App {
                 }
                 .keyboardShortcut("6", modifiers: .command)
 
+                Button("Dial Indicator") {
+                    viewModel.kind = .dialIndicator
+                }
+                .keyboardShortcut("7", modifiers: .command)
+
                 Divider()
 
                 Button("Metric Standard (0.01 mm)") {

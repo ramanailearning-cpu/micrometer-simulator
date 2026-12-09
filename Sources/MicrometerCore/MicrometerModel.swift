@@ -6,6 +6,7 @@ public enum MicrometerType: String, CaseIterable, Identifiable, Sendable {
     case depth
     case vernierCaliper
     case dialCaliper
+    case dialIndicator
 
     public var id: String { rawValue }
 
@@ -16,6 +17,7 @@ public enum MicrometerType: String, CaseIterable, Identifiable, Sendable {
         case .depth: return "Depth"
         case .vernierCaliper: return "Vernier Caliper"
         case .dialCaliper: return "Dial Caliper"
+        case .dialIndicator: return "Dial Indicator"
         }
     }
 
@@ -26,6 +28,7 @@ public enum MicrometerType: String, CaseIterable, Identifiable, Sendable {
         case .depth: return "Depth"
         case .vernierCaliper: return "Vernier Cal."
         case .dialCaliper: return "Dial Cal."
+        case .dialIndicator: return "Dial Ind."
         }
     }
 
@@ -33,8 +36,12 @@ public enum MicrometerType: String, CaseIterable, Identifiable, Sendable {
         self == .vernierCaliper || self == .dialCaliper
     }
 
+    public var isDialIndicator: Bool {
+        self == .dialIndicator
+    }
+
     public var isMicrometer: Bool {
-        !isCaliper
+        self == .outside || self == .inside || self == .depth
     }
 
     public var usesRods: Bool {
@@ -102,7 +109,7 @@ public struct ExtensionRod: Identifiable, Hashable, Sendable {
         switch kind {
         case .inside: return allOptions
         case .depth: return depthOptions
-        case .outside, .vernierCaliper, .dialCaliper: return [ExtensionRod(index: 0)]
+        case .outside, .vernierCaliper, .dialCaliper, .dialIndicator: return [ExtensionRod(index: 0)]
         }
     }
 
@@ -111,7 +118,7 @@ public struct ExtensionRod: Identifiable, Hashable, Sendable {
         switch kind {
         case .inside: return (min(index, 4) + 1) * span
         case .depth: return min(index, 5) * span
-        case .outside, .vernierCaliper, .dialCaliper: return 0
+        case .outside, .vernierCaliper, .dialCaliper, .dialIndicator: return 0
         }
     }
 
@@ -127,6 +134,10 @@ public struct ExtensionRod: Identifiable, Hashable, Sendable {
         case (.outside, .metric):
             return "0–25 mm"
         case (.outside, .imperial):
+            return "0–1\""
+        case (.dialIndicator, .metric):
+            return "0–10 mm"
+        case (.dialIndicator, .imperial):
             return "0–1\""
         case (.vernierCaliper, .metric), (.dialCaliper, .metric):
             return "0–150 mm"
@@ -150,7 +161,7 @@ public struct ExtensionRod: Identifiable, Hashable, Sendable {
     public func rodName(for system: MeasurementSystem, kind: MicrometerType = .inside) -> String {
         let range = rangeLabel(for: system, kind: kind)
         switch kind {
-        case .outside, .vernierCaliper, .dialCaliper:
+        case .outside, .vernierCaliper, .dialCaliper, .dialIndicator:
             return range
         case .inside:
             if index == 0 {
@@ -164,7 +175,7 @@ public struct ExtensionRod: Identifiable, Hashable, Sendable {
 
     public func shortStamp(for system: MeasurementSystem, kind: MicrometerType = .inside) -> String {
         switch kind {
-        case .outside, .vernierCaliper, .dialCaliper:
+        case .outside, .vernierCaliper, .dialCaliper, .dialIndicator:
             return ""
         case .inside:
             if index == 0 { return "HEAD" }
@@ -201,6 +212,9 @@ public struct MicrometerSpec: Equatable, Sendable {
         if kind.isCaliper {
             return system == .metric ? 150_000 : 60_000
         }
+        if kind == .dialIndicator {
+            return 10_000
+        }
         return system == .metric ? 25_000 : 10_000
     }
 
@@ -226,39 +240,33 @@ public struct MicrometerSpec: Equatable, Sendable {
         switch kind {
         case .vernierCaliper:
             return system == .metric ? 20 : 10
-        case .dialCaliper:
+        case .dialCaliper, .dialIndicator:
             return 10
         case .outside, .inside, .depth:
             return scaleType == .vernier ? 1 : 10
         }
     }
 
-    /// Coarse step per full revolution / major increment:
-    /// - Micrometers: 0.50 mm (500) / 0.025" (250)
-    /// - Metric Calipers: 1.00 mm (1,000 — 1 dial rev / 1 main beam mm)
-    /// - Imperial Calipers: 0.100" (1,000 — 1 dial rev / 1 beam tenth)
     public var rawUnitsPerRevolution: Int {
-        if kind.isCaliper {
+        if kind.isCaliper || kind == .dialIndicator {
             return 1_000
         }
         return system == .metric ? 500 : 250
     }
 
-    /// Medium step (thimble division on micrometers; fine step on calipers).
     public var rawUnitsPerThimbleDivision: Int {
         if kind == .vernierCaliper {
-            return system == .metric ? 100 : 50 // 0.10 mm or 0.005"
+            return system == .metric ? 100 : 50
         }
-        if kind == .dialCaliper {
-            return system == .metric ? 100 : 100 // 0.10 mm or 0.010"
+        if kind == .dialCaliper || kind == .dialIndicator {
+            return 100
         }
         return 10
     }
 
-    /// Number of graduation divisions around the thimble (micrometers) or dial (dial caliper) or vernier (vernier caliper).
     public var thimbleDivisionCount: Int {
         switch kind {
-        case .dialCaliper:
+        case .dialCaliper, .dialIndicator:
             return 100
         case .vernierCaliper:
             return system == .metric ? 50 : 25
@@ -269,7 +277,7 @@ public struct MicrometerSpec: Equatable, Sendable {
 
     public var decimalPlaces: Int {
         switch kind {
-        case .vernierCaliper, .dialCaliper:
+        case .vernierCaliper, .dialCaliper, .dialIndicator:
             return system == .metric ? 2 : 3
         case .outside, .inside, .depth:
             switch (system, scaleType) {
@@ -289,7 +297,7 @@ public struct MicrometerSpec: Equatable, Sendable {
         switch kind {
         case .vernierCaliper:
             return system == .metric ? "0.02 mm" : "0.001\""
-        case .dialCaliper:
+        case .dialCaliper, .dialIndicator:
             return system == .metric ? "0.01 mm" : "0.001\""
         case .outside, .inside, .depth:
             switch (system, scaleType) {
@@ -308,6 +316,8 @@ public struct MicrometerSpec: Equatable, Sendable {
             return "\(sys) Vernier Caliper (\(rangeBadge))"
         case .dialCaliper:
             return "\(sys) Dial Caliper (\(rangeBadge))"
+        case .dialIndicator:
+            return "\(sys) Dial Indicator (\(rangeBadge))"
         case .outside, .inside, .depth:
             let scale = scaleType == .vernier ? "Vernier " : ""
             return "\(sys) \(scale)\(kind.displayName) Micrometer (\(rangeBadge))"
@@ -408,7 +418,7 @@ public struct MicrometerSpec: Equatable, Sendable {
         }
 
         switch kind {
-        case .outside, .vernierCaliper, .dialCaliper:
+        case .outside, .vernierCaliper, .dialCaliper, .dialIndicator:
             return ExtensionRod(index: 0)
         case .inside:
             let idx = max(0, min(4, (totalRaw - span) / span))
@@ -502,7 +512,7 @@ public struct ReadingBreakdown: Equatable, Sendable {
     public let vernierDivision: Int
 
     public var exactThimblePosition: Double {
-        if spec.kind.isCaliper {
+        if spec.kind.isCaliper || spec.kind == .dialIndicator {
             return Double(thimbleDivision)
         }
         return Double(thimbleDivision) + Double(vernierDivision) / 10.0
@@ -676,6 +686,50 @@ public struct ReadingBreakdown: Equatable, Sendable {
                         id: "dial",
                         title: "Dial Needle (0.001\")",
                         detail: "Needle at \(dialDiv) × 0.001\"",
+                        formattedValue: String(format: "%.3f\"", Double(dialDiv) * 0.001),
+                        accent: .vernier
+                    )
+                ]
+            }
+
+        case .dialIndicator:
+            let revCount = validRaw / 1_000
+            let dialDiv = (validRaw % 1_000) / 10
+            self.sleeveMajorCount = revCount
+            self.sleeveMinorCount = 0
+            self.thimbleDivision = dialDiv
+            self.vernierDivision = 0
+
+            if spec.system == .metric {
+                items = [
+                    ReadingComponent(
+                        id: "rev",
+                        title: "Rev Counter (1.00 mm)",
+                        detail: "\(revCount) full rev × 1.00 mm",
+                        formattedValue: String(format: "%.2f mm", Double(revCount)),
+                        accent: .sleeveMajor
+                    ),
+                    ReadingComponent(
+                        id: "dial",
+                        title: "Main Dial (0.01 mm)",
+                        detail: "Hand at \(dialDiv) × 0.01 mm",
+                        formattedValue: String(format: "%.2f mm", Double(dialDiv) * 0.01),
+                        accent: .vernier
+                    )
+                ]
+            } else {
+                items = [
+                    ReadingComponent(
+                        id: "rev",
+                        title: "Rev Counter (0.100\")",
+                        detail: "\(revCount) full rev × 0.100\"",
+                        formattedValue: String(format: "%.3f\"", Double(revCount) * 0.1),
+                        accent: .sleeveMajor
+                    ),
+                    ReadingComponent(
+                        id: "dial",
+                        title: "Main Dial (0.001\")",
+                        detail: "Hand at \(dialDiv) × 0.001\"",
                         formattedValue: String(format: "%.3f\"", Double(dialDiv) * 0.001),
                         accent: .vernier
                     )
@@ -923,6 +977,15 @@ public struct Workpiece: Identifiable, Equatable, Sendable {
         ]
     }
 
+    public static let dialIndicatorPresets: [Workpiece] = [
+        Workpiece(id: "ind-125", name: "1.25 mm Precision Shim", thicknessMm: 1.250, material: .steel, kind: .dialIndicator),
+        Workpiece(id: "ind-254", name: "0.100\" (2.54 mm) Master Block", thicknessMm: 2.540, material: .ceramic, kind: .dialIndicator),
+        Workpiece(id: "ind-368", name: "3.68 mm Machined Step", thicknessMm: 3.680, material: .brass, kind: .dialIndicator),
+        Workpiece(id: "ind-500", name: "5.00 mm Ceramic Gage Block", thicknessMm: 5.000, material: .ceramic, kind: .dialIndicator),
+        Workpiece(id: "ind-635", name: "1/4\" (6.35 mm) Parallels Step", thicknessMm: 6.350, material: .anodizedAluminum, kind: .dialIndicator),
+        Workpiece(id: "ind-842", name: "8.42 mm Cam Lobe Lift", thicknessMm: 8.420, material: .copper, kind: .dialIndicator)
+    ]
+
     public static var presets: [Workpiece] { outsidePresets }
 
     public static func presets(for kind: MicrometerType) -> [Workpiece] {
@@ -931,6 +994,7 @@ public struct Workpiece: Identifiable, Equatable, Sendable {
         case .inside: return insidePresets
         case .depth: return depthPresets
         case .vernierCaliper, .dialCaliper: return caliperPresets(for: kind)
+        case .dialIndicator: return dialIndicatorPresets
         }
     }
 
@@ -945,6 +1009,7 @@ public struct Workpiece: Identifiable, Equatable, Sendable {
         case .outside, .vernierCaliper, .dialCaliper: name = "Mystery Machined Part"
         case .inside: name = "Mystery Machined Bore"
         case .depth: name = "Mystery Blind Hole / Step"
+        case .dialIndicator: name = "Mystery Gage Step / Lift"
         }
         return Workpiece(
             id: "mystery-\(UUID().uuidString.prefix(6))",

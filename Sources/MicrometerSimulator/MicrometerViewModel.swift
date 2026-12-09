@@ -16,10 +16,12 @@ final class MicrometerViewModel {
             if activeWorkpiece?.kind != kind {
                 activeWorkpiece = nil
             }
-            // Sensible default opening when switching between micrometers and 150 mm / 6" calipers
-            if oldValue.isCaliper != kind.isCaliper {
+            // Sensible default opening when switching tool categories
+            if oldValue.isCaliper != kind.isCaliper || oldValue.isDialIndicator != kind.isDialIndicator {
                 if kind.isCaliper {
                     rawUnits = system == .metric ? 34_680 : 13_680
+                } else if kind == .dialIndicator {
+                    rawUnits = 3_640 // 3.64 mm or 0.364"
                 } else {
                     rawUnits = system == .metric ? 12_347 : 3_749
                 }
@@ -111,7 +113,7 @@ final class MicrometerViewModel {
     /// Head-travel raw unit position where the measuring face makes contact with the active workpiece, bore wall, or hole floor.
     var workpieceStopRawUnits: Int {
         guard let workpiece = activeWorkpiece else {
-            return (kind == .outside || kind.isCaliper) ? 0 : spec.maxRawUnits
+            return (kind == .outside || kind.isCaliper || kind == .dialIndicator) ? 0 : spec.maxRawUnits
         }
         return spec.rawUnits(fromMillimeters: workpiece.thicknessMm)
     }
@@ -119,7 +121,7 @@ final class MicrometerViewModel {
     var isClampedOnWorkpiece: Bool {
         guard activeWorkpiece != nil else { return false }
         switch kind {
-        case .outside, .vernierCaliper, .dialCaliper:
+        case .outside, .vernierCaliper, .dialCaliper, .dialIndicator:
             return rawUnits <= workpieceStopRawUnits
         case .inside, .depth:
             return rawUnits >= workpieceStopRawUnits
@@ -161,7 +163,7 @@ final class MicrometerViewModel {
         if let wp = activeWorkpiece {
             let stop = newSpec.rawUnits(fromMillimeters: wp.thicknessMm)
             switch kind {
-            case .outside, .vernierCaliper, .dialCaliper:
+            case .outside, .vernierCaliper, .dialCaliper, .dialIndicator:
                 rawUnits = max(converted, stop)
             case .inside, .depth:
                 rawUnits = min(converted, stop)
@@ -185,7 +187,7 @@ final class MicrometerViewModel {
         if activeWorkpiece != nil {
             let stop = workpieceStopRawUnits
             switch kind {
-            case .outside, .vernierCaliper, .dialCaliper:
+            case .outside, .vernierCaliper, .dialCaliper, .dialIndicator:
                 if snapped <= stop {
                     let changed = rawUnits != stop
                     rawUnits = stop
@@ -282,8 +284,9 @@ final class MicrometerViewModel {
         let stop = spec.rawUnits(fromMillimeters: workpiece.thicknessMm)
 
         switch kind {
-        case .outside, .vernierCaliper, .dialCaliper:
-            let clearance = min(spec.maxRawUnits, stop + spec.rawUnitsPerRevolution * (kind.isCaliper ? 8 : 3))
+        case .outside, .vernierCaliper, .dialCaliper, .dialIndicator:
+            let mult = kind.isCaliper ? 8 : (kind == .dialIndicator ? 1 : 3)
+            let clearance = min(spec.maxRawUnits, stop + spec.rawUnitsPerRevolution * mult)
             if rawUnits <= stop {
                 rawUnits = clearance
             }
@@ -366,6 +369,7 @@ final class MicrometerViewModel {
             case .outside, .vernierCaliper, .dialCaliper: partName = "Mystery Part"
             case .inside: partName = "Mystery Bore"
             case .depth: partName = "Mystery Blind Hole"
+            case .dialIndicator: partName = "Mystery Gage Block"
             }
             let mystery = Workpiece(
                 id: "quiz-part-\(UUID().uuidString.prefix(5))",

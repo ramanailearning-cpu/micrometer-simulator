@@ -117,6 +117,9 @@
       const screwX = CAL_ZERO_X + opening * CAL_MAX_TRAVEL + 24;
       return dx >= screwX - 24 && dx <= screwX + 24 && dy >= CAL_BEAM_TOP - 44 && dy <= CAL_BEAM_TOP + 2;
     }
+    if (kind === 'dialIndicator') {
+      return dx >= 556 && dx <= 610 && dy >= 106 && dy <= 158;
+    }
     const axisY = kind === 'outside' ? OUTSIDE_AXIS_Y : INSIDE_AXIS_Y;
     return dx >= LOCK_CENTER_X - 28 && dx <= LOCK_CENTER_X + 28 && dy >= axisY - 58 && dy <= axisY + 58;
   }
@@ -177,6 +180,8 @@
       drawSleeve(ctx, state, axisY, depthThimbleEdgeX);
       drawOutsideThimbleAndRatchet(ctx, state, axisY, depthThimbleEdgeX);
       drawDepthSpanGuide(ctx, state, axisY, rodTipX);
+    } else if (spec.kind === 'dialIndicator') {
+      drawDialIndicatorAssembly(ctx, state);
     } else {
       const calTravel = breakdown.normalizedOpening * CAL_MAX_TRAVEL;
       drawCaliperWorkpiece(ctx, state, calTravel);
@@ -704,6 +709,273 @@
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, Math.max(185, (leftX + DEPTH_BASE_FACE_X) / 2), guideY + 16);
+  }
+
+  // ==================== PLUNGER DIAL INDICATOR ====================
+
+  function drawDialIndicatorAssembly(ctx, state) {
+    const { breakdown, spec } = state;
+    const cx = 480;
+    const cy = 132;
+    const bezelR = 92;
+    const plateTopY = 312;
+    const maxPlungerPx = 50;
+    const plungerShift = breakdown.normalizedOpening * maxPlungerPx;
+    const tipY = plateTopY - plungerShift;
+
+    // 1. Granite Surface Plate
+    roundedRectPath(ctx, 110, plateTopY, 740, 30, 4);
+    ctx.fillStyle = makeVerticalGradient(ctx, 110, plateTopY, 30, ['#383d45', '#24262e', '#171a1f']);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.font = '700 8.5px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('GRANITE SURFACE PLATE (DATUM ZERO)', 720, plateTopY + 15);
+
+    // 2. Magnetic Base & Stand
+    roundedRectPath(ctx, 168, plateTopY - 62, 92, 62, 5);
+    ctx.fillStyle = makeVerticalGradient(ctx, 168, plateTopY - 62, 62, ['#ad2924', '#7a1a17']);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.stroke();
+    roundedRectPath(ctx, 198, plateTopY - 42, 32, 22, 11);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.font = '800 8px system-ui, sans-serif';
+    ctx.fillText('ON', 214, plateTopY - 31);
+
+    fillCylinderMetal(ctx, 208, 54, 13, plateTopY - 62 - 54, 2, 'shiny');
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.strokeRect(208, 54, 13, plateTopY - 62 - 54);
+    fillCylinderMetal(ctx, 214, 230, cx - 214, 11, 2, 'shiny');
+    ctx.strokeRect(214, 230, cx - 214, 11);
+    roundedRectPath(ctx, 201, 222, 28, 27, 4);
+    ctx.fillStyle = '#38404d';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.stroke();
+
+    // 3. Gage Block / Step Workpiece
+    const wp = state.activeWorkpiece;
+    if (wp && wp.kind === 'dialIndicator') {
+      const stopUnits = spec.rawUnitsFromMillimeters(wp.thicknessMm);
+      const blockH = Math.max(5, (stopUnits / spec.maxRawUnits) * maxPlungerPx);
+      const bx = cx - 64;
+      const by = plateTopY - blockH;
+      roundedRectPath(ctx, bx, by, 128, blockH, 2);
+      ctx.fillStyle = makeVerticalGradient(ctx, bx, by, blockH, materialColors(wp.material));
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      if (Math.abs(tipY - by) < 1.6) {
+        ctx.beginPath();
+        ctx.moveTo(cx - 16, by);
+        ctx.lineTo(cx + 16, by);
+        ctx.strokeStyle = '#ff9500';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+      if (blockH > 16) {
+        ctx.fillStyle =
+          wp.material === 'ceramic' || wp.material === 'anodizedAluminum'
+            ? 'rgba(255,255,255,0.88)'
+            : 'rgba(0,0,0,0.65)';
+        ctx.font = wp.isMystery ? '700 12px system-ui, sans-serif' : '700 7.5px system-ui, sans-serif';
+        ctx.fillText(wp.isMystery ? '?' : wp.name.toUpperCase(), cx, by + blockH / 2);
+      }
+    }
+
+    // 4. Top Lifting Dust Cap (rises UP with plunger)
+    const capBaseY = cy - bezelR - 22 - plungerShift * 0.45;
+    fillCylinderMetal(ctx, cx - 7, capBaseY + 12, 14, cy - bezelR - (capBaseY + 12) + 4, 1, 'shiny');
+    fillCylinderMetal(ctx, cx - 11, capBaseY, 22, 14, 4, 'normal');
+    roundedRectPath(ctx, cx - 11, capBaseY, 22, 14, 4);
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.stroke();
+
+    // 5. Mounting Stem + Sliding Plunger + Carbide Ball Contact Tip
+    fillCylinderMetal(ctx, cx - 10, cy + bezelR - 4, 20, 34, 2, 'normal');
+    ctx.strokeStyle = 'rgba(0,0,0,0.42)';
+    ctx.strokeRect(cx - 10, cy + bezelR - 4, 20, 34);
+
+    const plungerTopY = cy + bezelR + 28;
+    const plungerH = Math.max(6, tipY - 5 - plungerTopY);
+    fillCylinderMetal(ctx, cx - 4.5, plungerTopY, 9, plungerH, 1, 'shiny');
+    ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+    ctx.strokeRect(cx - 4.5, plungerTopY, 9, plungerH);
+
+    ctx.beginPath();
+    ctx.ellipse(cx, tipY - 5, 5.5, 5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#404757';
+    ctx.fill();
+    ctx.strokeStyle = state.ratchetContactPulse ? '#ff9500' : 'rgba(0,0,0,0.6)';
+    ctx.lineWidth = state.ratchetContactPulse ? 2 : 0.9;
+    ctx.stroke();
+
+    // 6. Clickable Bezel Lock Knob
+    fillCylinderMetal(ctx, cx + bezelR - 2, cy - 5, 12, 10, 1, 'normal');
+    roundedRectPath(ctx, cx + bezelR + 8, cy - 12, 15, 24, 4);
+    ctx.fillStyle = state.lockWarningPulse ? '#ef4444' : state.isLocked ? '#e04738' : '#b8bfc9';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = state.isLocked ? '#ef4444' : 'rgba(130,140,155,0.9)';
+    ctx.font = '700 7.5px system-ui, sans-serif';
+    ctx.fillText(state.isLocked ? 'LOCKED' : 'LOCK', cx + bezelR + 16, cy + 22);
+
+    // 7. AGD Group 2 Dial Face + Inset Revolution Counter Sub-Dial
+    const showGuide = state.showAlignmentGuides && !state.effectiveReadoutHidden;
+    drawDialIndicatorFace(ctx, cx, cy, bezelR, breakdown, showGuide);
+
+    // 8. Plunger Travel Guide on Right
+    const guideX = cx + 125;
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = 'rgba(130,140,155,0.45)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx + 10, tipY);
+    ctx.lineTo(guideX + 8, tipY);
+    ctx.moveTo(cx + 68, plateTopY);
+    ctx.lineTo(guideX + 8, plateTopY);
+    ctx.stroke();
+    ctx.restore();
+
+    if (plateTopY - tipY > 10) {
+      ctx.beginPath();
+      ctx.moveTo(guideX, tipY + 2);
+      ctx.lineTo(guideX, plateTopY - 2);
+      ctx.strokeStyle = '#ff9500';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = 'rgba(130,140,155,0.95)';
+    ctx.font = '700 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(state.effectiveReadoutHidden ? 'PLUNGER LIFT' : `LIFT: ${breakdown.formattedTotal}`, guideX + 78, (tipY + plateTopY) / 2);
+  }
+
+  function drawDialIndicatorFace(ctx, cx, cy, r, breakdown, showGuide) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.34)';
+    ctx.shadowBlur = 9;
+    ctx.shadowOffsetY = 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    const bGrad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    bGrad.addColorStop(0, '#c7cfd9');
+    bGrad.addColorStop(0.38, '#f7faff');
+    bGrad.addColorStop(0.72, '#9ea6b5');
+    bGrad.addColorStop(1, '#6b7380');
+    ctx.fillStyle = bGrad;
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    const faceR = r * 0.88;
+    ctx.beginPath();
+    ctx.arc(cx, cy, faceR, 0, Math.PI * 2);
+    ctx.fillStyle = '#fbfbf6';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.38)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < 100; i++) {
+      const ang = -Math.PI / 2 + (i / 100) * Math.PI * 2;
+      const isTen = i % 10 === 0;
+      const isFive = i % 5 === 0;
+      const isMatch = showGuide && i === breakdown.thimbleDivision;
+      const outerR = faceR - 2.5;
+      const innerR = outerR - (isTen ? faceR * 0.165 : isFive ? faceR * 0.12 : faceR * 0.075);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * innerR, cy + Math.sin(ang) * innerR);
+      ctx.lineTo(cx + Math.cos(ang) * outerR, cy + Math.sin(ang) * outerR);
+      ctx.strokeStyle = isMatch ? '#ff9500' : `rgba(0,0,0,${isTen ? 0.92 : 0.72})`;
+      ctx.lineWidth = isMatch ? 2.5 : isTen ? 1.5 : 0.8;
+      ctx.stroke();
+
+      if (isTen) {
+        const textR = faceR * 0.71;
+        ctx.fillStyle = isMatch ? '#ff9500' : 'rgba(0,0,0,0.9)';
+        ctx.font = `700 ${Math.max(9, faceR * 0.145).toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillText(String(i), cx + Math.cos(ang) * textR, cy + Math.sin(ang) * textR);
+      }
+    }
+
+    // Inset Revolution Counter Sub-Dial (0...9)
+    const subX = cx - faceR * 0.28;
+    const subY = cy - faceR * 0.20;
+    const subR = faceR * 0.27;
+    ctx.beginPath();
+    ctx.arc(subX, subY, subR, 0, Math.PI * 2);
+    ctx.fillStyle = '#f0f2f7';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+
+    for (let k = 0; k < 10; k++) {
+      const ang = -Math.PI / 2 + (k / 10) * Math.PI * 2;
+      const isActive = showGuide && k === breakdown.sleeveMajorCount % 10;
+      ctx.beginPath();
+      ctx.moveTo(subX + Math.cos(ang) * (subR - 5), subY + Math.sin(ang) * (subR - 5));
+      ctx.lineTo(subX + Math.cos(ang) * (subR - 1), subY + Math.sin(ang) * (subR - 1));
+      ctx.strokeStyle = isActive ? '#2563eb' : 'rgba(0,0,0,0.75)';
+      ctx.lineWidth = isActive ? 1.8 : 0.9;
+      ctx.stroke();
+      if (k % 2 === 0 || isActive) {
+        ctx.fillStyle = isActive ? '#2563eb' : 'rgba(0,0,0,0.82)';
+        ctx.font = `700 ${Math.max(6.5, subR * 0.30).toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillText(String(k), subX + Math.cos(ang) * (subR * 0.62), subY + Math.sin(ang) * (subR * 0.62));
+      }
+    }
+
+    const subAng = -Math.PI / 2 + (breakdown.rawUnits / 10000) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(subX, subY);
+    ctx.lineTo(subX + Math.cos(subAng) * (subR * 0.78), subY + Math.sin(subAng) * (subR * 0.78));
+    ctx.strokeStyle = '#2563eb';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(subX, subY, 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#000';
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(37,99,235,0.88)';
+    ctx.font = `700 ${Math.max(8, faceR * 0.12).toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(breakdown.spec.resolutionBadge, cx + faceR * 0.28, cy - faceR * 0.16);
+    ctx.fillStyle = 'rgba(0,0,0,0.65)';
+    ctx.font = `600 ${Math.max(7.5, faceR * 0.105).toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(breakdown.spec.rangeBadge, cx, cy + faceR * 0.36);
+
+    const nAng = -Math.PI / 2 + (breakdown.thimbleDivision / 100) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - Math.cos(nAng) * faceR * 0.24, cy - Math.sin(nAng) * faceR * 0.24);
+    ctx.lineTo(cx + Math.cos(nAng) * faceR * 0.86, cy + Math.sin(nAng) * faceR * 0.86);
+    ctx.strokeStyle = '#d6291f';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, faceR * 0.08, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.88)';
+    ctx.fill();
   }
 
   // ==================== VERNIER & DIAL CALIPERS ====================
@@ -1513,6 +1785,11 @@
       ctx.restore();
       return;
     }
+    if (spec.kind === 'dialIndicator') {
+      drawDialIndicatorLoupe(ctx, w, h, breakdown, showGuides);
+      ctx.restore();
+      return;
+    }
 
     const junctionX = w * 0.57;
 
@@ -1955,6 +2232,117 @@
     ctx.fillRect(splitX, 0, w - splitX, h);
     const dialR = Math.min((w - splitX) * 0.43, h * 0.43);
     drawPrecisionDial(ctx, splitX + (w - splitX) * 0.5, h * 0.54, dialR, breakdown, showGuides);
+  }
+
+  function drawDialIndicatorLoupe(ctx, w, h, breakdown, showGuides) {
+    const spec = breakdown.spec;
+    const splitX = w * 0.42;
+
+    // Left: Enlarged Revolution Counter Sub-Dial
+    ctx.fillStyle = '#242933';
+    ctx.fillRect(0, 0, splitX, h);
+    const subX = splitX * 0.5;
+    const subY = h * 0.56;
+    const subR = Math.min(splitX * 0.38, h * 0.37);
+
+    ctx.beginPath();
+    ctx.arc(subX, subY, subR, 0, Math.PI * 2);
+    ctx.fillStyle = '#f5f7fa';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let r = 0; r < 10; r++) {
+      const ang = -Math.PI / 2 + (r / 10) * Math.PI * 2;
+      const isActive = showGuides && r === breakdown.sleeveMajorCount % 10;
+      ctx.beginPath();
+      ctx.moveTo(subX + Math.cos(ang) * (subR - 11), subY + Math.sin(ang) * (subR - 11));
+      ctx.lineTo(subX + Math.cos(ang) * (subR - 2), subY + Math.sin(ang) * (subR - 2));
+      ctx.strokeStyle = isActive ? '#2563eb' : 'rgba(0,0,0,0.82)';
+      ctx.lineWidth = isActive ? 2.8 : 1.4;
+      ctx.stroke();
+
+      ctx.fillStyle = isActive ? '#2563eb' : 'rgba(0,0,0,0.88)';
+      ctx.font = `700 ${Math.max(10, subR * 0.22).toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillText(String(r), subX + Math.cos(ang) * (subR * 0.65), subY + Math.sin(ang) * (subR * 0.65));
+    }
+
+    ctx.fillStyle = 'rgba(37,99,235,0.88)';
+    ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(spec.system === 'metric' ? '1 REV = 1.00 mm' : '1 REV = 0.100"', subX, subY + subR * 0.28);
+
+    const subAng = -Math.PI / 2 + (breakdown.rawUnits / 10000) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(subX - Math.cos(subAng) * subR * 0.18, subY - Math.sin(subAng) * subR * 0.18);
+    ctx.lineTo(subX + Math.cos(subAng) * subR * 0.80, subY + Math.sin(subAng) * subR * 0.80);
+    ctx.strokeStyle = '#2563eb';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(subX, subY, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#000';
+    ctx.fill();
+
+    // Right: Magnified Main Dial Strip centered on active division
+    ctx.fillStyle = makeVerticalGradient(ctx, splitX, 0, h, ['#fbfbf6', '#f0f0eb']);
+    ctx.fillRect(splitX, 0, w - splitX, h);
+
+    const centerX = splitX + (w - splitX) * 0.5;
+    const scaleY = h * 0.54;
+    const pxPerDiv = (w - splitX) / 28;
+    const activeDiv = breakdown.thimbleDivision;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(splitX, 0, w - splitX, h);
+    ctx.clip();
+
+    ctx.beginPath();
+    ctx.moveTo(splitX, scaleY);
+    ctx.lineTo(w, scaleY);
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    for (let d = -16; d <= 16; d++) {
+      const div = ((activeDiv + d) % 100 + 100) % 100;
+      const x = centerX + d * pxPerDiv;
+      const isTen = div % 10 === 0;
+      const isFive = div % 5 === 0;
+      const isMatch = showGuides && d === 0;
+      const th = isTen ? 42 : isFive ? 28 : 18;
+      ctx.beginPath();
+      ctx.moveTo(x, scaleY);
+      ctx.lineTo(x, scaleY - th);
+      ctx.strokeStyle = isMatch ? '#ff9500' : `rgba(0,0,0,${isTen ? 0.92 : 0.74})`;
+      ctx.lineWidth = isMatch ? 2.8 : isTen ? 1.8 : 1.1;
+      ctx.stroke();
+
+      if (isTen || isFive || isMatch) {
+        ctx.fillStyle = isMatch ? '#ff9500' : `rgba(0,0,0,${isTen ? 0.92 : 0.65})`;
+        ctx.font = `${isTen || isMatch ? 700 : 500} ${isTen ? 13 : 10}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillText(String(div), x, scaleY - (isTen ? 54 : 38));
+      }
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(centerX, h - 10);
+    ctx.lineTo(centerX, scaleY - 30);
+    ctx.strokeStyle = '#db291f';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    if (showGuides) {
+      roundedRectPath(ctx, centerX - 5, scaleY - 46, 10, 54, 5);
+      ctx.fillStyle = 'rgba(255,149,0,0.22)';
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   root.MicrometerRenderer = {

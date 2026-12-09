@@ -43,6 +43,7 @@ function createWindow() {
         { label: 'Depth Micrometer', accelerator: 'CmdOrCtrl+D', click: () => run("window.MicrometerAppAPI.setKind('depth')") },
         { label: 'Vernier Caliper', accelerator: 'CmdOrCtrl+5', click: () => run("window.MicrometerAppAPI.setKind('vernierCaliper')") },
         { label: 'Dial Caliper', accelerator: 'CmdOrCtrl+6', click: () => run("window.MicrometerAppAPI.setKind('dialCaliper')") },
+        { label: 'Dial Indicator', accelerator: 'CmdOrCtrl+7', click: () => run("window.MicrometerAppAPI.setKind('dialIndicator')") },
         { type: 'separator' },
         { label: 'Metric Standard (0.01 mm)', accelerator: 'CmdOrCtrl+1', click: () => run("window.MicrometerAppAPI.setSystem('metric'); window.MicrometerAppAPI.setScaleType('standard')") },
         { label: 'Metric Vernier (0.001 mm)', accelerator: 'CmdOrCtrl+2', click: () => run("window.MicrometerAppAPI.setSystem('metric'); window.MicrometerAppAPI.setScaleType('vernier')") },
