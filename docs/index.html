@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#1b2029" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Micrometer" />
+  <meta name="description" content="Precision Outside & Inside Micrometer Simulator for Metric & Imperial (Standard & Vernier scales) — works offline on iPhone, Android, Windows, and Mac." />
+  <title>Micrometer Simulator — Outside &amp; Inside (Metric, Imperial &amp; Vernier)</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Toolbar -->
+    <header class="toolbar">
+      <div class="toolbar-group">
+        <div class="segmented" role="group" aria-label="Micrometer Type">
+          <button id="btnKindOutside" class="active" data-kind="outside">Outside</button>
+          <button id="btnKindInside" data-kind="inside">Inside</button>
+        </div>
+        <div class="segmented" role="group" aria-label="Measurement System">
+          <button id="btnSysMetric" class="active" data-system="metric">Metric</button>
+          <button id="btnSysImperial" data-system="imperial">Imperial</button>
+        </div>
+        <div class="segmented" role="group" aria-label="Scale Type">
+          <button id="btnScaleStandard" data-scale="standard">Standard</button>
+          <button id="btnScaleVernier" class="active" data-scale="vernier">Vernier</button>
+        </div>
+      </div>
+
+      <div class="toolbar-group">
+        <button id="btnMicroDrag" class="icon-btn" title="Slow drag speed for ultra-fine vernier tuning">Micro</button>
+        <button id="btnLock" class="icon-btn" title="Lock/Unlock spindle (Ctrl/Cmd+L)">🔓 Lock</button>
+        <button id="btnLoupe" class="icon-btn active" title="Show/Hide 3.5x Optical Loupe">🔍 Loupe</button>
+        <button id="btnHide" class="icon-btn" title="Hide/Show digital readout (Ctrl/Cmd+E)">👁 Hide</button>
+        <button id="btnPractice" class="icon-btn" title="Practice reading & dialing quiz">🎓 Practice</button>
+        <button id="btnSound" class="icon-btn active" title="Toggle mechanical sound clicks">🔊</button>
+        <button id="btnInstall" class="icon-btn active hidden" title="Install offline app">⬇ Install</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <section class="main-column">
+        <!-- Full Instrument Canvas Card -->
+        <div class="card">
+          <div class="card-header">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span id="instrumentTitle" class="card-title">Metric Vernier Outside Micrometer (0–25 mm)</span>
+              <span id="statusBadge" class="pill hidden"></span>
+            </div>
+            <div id="headerRightControl">
+              <span id="dragHint" class="hint-text">Drag or scroll thimble • Hold Shift / Micro for 0.001 step</span>
+              <select id="rodSelectHeader" class="select-input select-compact hidden" aria-label="Extension Rod"></select>
+            </div>
+          </div>
+          <div class="instrument-stage">
+            <canvas id="micrometerCanvas" aria-label="Interactive Micrometer Canvas"></canvas>
+          </div>
+        </div>
+
+        <!-- 3.5x Magnified Optical Scale Loupe -->
+        <div id="loupeContainer" class="loupe-wrap">
+          <canvas id="loupeCanvas" aria-label="3.5x Optical Scale Loupe"></canvas>
+          <div class="loupe-hud">
+            <span class="pill pill-dark">🔍 3.5× Optical Scale Loupe</span>
+            <span id="loupeBaseBadge" class="pill pill-indigo hidden"></span>
+            <span class="spacer"></span>
+            <span id="loupeVernierBadge" class="pill pill-orange hidden"></span>
+          </div>
+        </div>
+
+        <!-- Precision Slider & Steppers -->
+        <div class="card card-pad">
+          <div class="slider-row">
+            <span id="sliderMinLabel">0.000 mm</span>
+            <input id="rangeSlider" type="range" min="0" max="25000" step="1" value="12347" aria-label="Micrometer Travel" />
+            <span id="sliderMaxLabel">25.000 mm</span>
+          </div>
+
+          <div class="steppers-row">
+            <div class="step-group">
+              <span id="revStepLabel" class="step-group-label">1 Rev (0.5 mm)</span>
+              <div class="step-btns">
+                <button id="btnRevMinus" aria-label="Decrease 1 revolution">−</button>
+                <button id="btnRevPlus" aria-label="Increase 1 revolution">+</button>
+              </div>
+            </div>
+
+            <div class="step-group">
+              <span id="divStepLabel" class="step-group-label">Thimble (0.01 mm)</span>
+              <div class="step-btns">
+                <button id="btnDivMinus" aria-label="Decrease 1 thimble division">−</button>
+                <button id="btnDivPlus" aria-label="Increase 1 thimble division">+</button>
+              </div>
+            </div>
+
+            <div id="vernierStepGroup" class="step-group">
+              <span id="vernierStepLabel" class="step-group-label vernier">Vernier (0.001 mm)</span>
+              <div class="step-btns">
+                <button id="btnVernierMinus" aria-label="Decrease 1 vernier unit">−</button>
+                <button id="btnVernierPlus" aria-label="Increase 1 vernier unit">+</button>
+              </div>
+            </div>
+
+            <div id="jumpGroup" class="jump-group">
+              <input id="directInput" class="text-input" type="text" inputmode="decimal" placeholder="Jump to…" style="width:94px;" />
+              <button id="btnDirectSet" class="btn">Set</button>
+              <button id="btnZero" class="btn">Zero</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Inspector Sidebar -->
+      <aside class="sidebar-column">
+        <!-- Practice / Quiz Card -->
+        <div id="practiceCard" class="card card-pad practice-card hidden">
+          <div class="row-between" style="margin-bottom:8px;">
+            <span class="section-label" style="color:var(--accent);">🎓 Practice Mode</span>
+            <span id="quizScore" style="font-family:var(--mono);font-size:11px;font-weight:700;color:var(--text-secondary);">0/0 • 🔥 0</span>
+          </div>
+
+          <div class="segmented" style="width:100%;margin-bottom:8px;">
+            <button id="btnQuizRead" class="active" style="flex:1;">Read Scale</button>
+            <button id="btnQuizDial" style="flex:1;">Dial Target</button>
+          </div>
+
+          <div id="quizReadSection">
+            <div id="quizPromptText" class="hint-text" style="margin-bottom:6px;"></div>
+            <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;">
+              <input id="quizInput" class="text-input" type="text" inputmode="decimal" style="flex:1;" />
+              <span id="quizUnitLabel" style="font-family:var(--mono);font-weight:700;color:var(--text-secondary);">mm</span>
+            </div>
+          </div>
+
+          <div id="quizDialSection" class="hidden" style="margin-bottom:8px;">
+            <div class="hint-text">Dial the micrometer to match:</div>
+            <div id="quizTargetDisplay" style="font-family:var(--mono);font-size:22px;font-weight:800;color:var(--accent);margin-top:2px;"></div>
+          </div>
+
+          <div style="display:flex;gap:6px;">
+            <button id="btnQuizCheck" class="btn btn-primary" style="flex:1;">Check Answer</button>
+            <button id="btnQuizNext" class="btn" style="flex:1;">Next Challenge</button>
+          </div>
+
+          <div id="quizEvalBanner" class="eval-banner hidden"></div>
+        </div>
+
+        <!-- Digital Readout Card -->
+        <div class="card card-pad">
+          <div class="row-between">
+            <span id="readoutHeading" class="section-label">Outside Measurement</span>
+            <span id="resPill" class="pill pill-muted">0.001 mm</span>
+          </div>
+          <div id="readoutValue" class="readout-value">12.347 mm</div>
+          <div id="readoutSub" class="readout-sub">
+            <span id="secondaryValue">⇄ 0.4861"</span>
+            <span id="contactLabel" style="color:var(--orange);font-weight:700;"></span>
+          </div>
+        </div>
+
+        <!-- Scale Breakdown Card -->
+        <div class="card card-pad">
+          <div class="row-between">
+            <span class="section-label">Scale Breakdown</span>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-secondary);cursor:pointer;">
+              <input id="chkGuides" type="checkbox" checked />
+              Guides
+            </label>
+          </div>
+          <div id="breakdownBody" class="breakdown-list"></div>
+        </div>
+
+        <!-- Extension Rod Card (Inside mode only) -->
+        <div id="rodCard" class="card card-pad hidden">
+          <div class="row-between" style="margin-bottom:8px;">
+            <span class="section-label">Extension Rod Set</span>
+            <span id="rodRangeLabel" style="font-family:var(--mono);font-size:11px;font-weight:700;color:var(--indigo);">25–50 mm</span>
+          </div>
+          <select id="rodSelectSidebar" class="select-input" aria-label="Extension Rod"></select>
+          <div class="hint-text" style="margin-top:6px;">Tubular inside micrometers add the head minimum + attached extension rod to the sleeve &amp; thimble reading.</div>
+        </div>
+
+        <!-- Workpiece / Internal Bore Card -->
+        <div id="workpieceCard" class="card card-pad">
+          <div class="row-between" style="margin-bottom:8px;">
+            <span id="workpieceHeading" class="section-label">Workpiece / Gage Part</span>
+            <button id="btnRemovePart" class="icon-btn hidden" style="padding:2px 7px;font-size:11px;">Remove</button>
+          </div>
+          <select id="workpieceSelect" class="select-input" aria-label="Select Sample Part or Bore"></select>
+          <button id="btnClampPart" class="btn btn-primary hidden" style="width:100%;margin-top:8px;">Clamp Ratchet to Part</button>
+          <div id="mysteryHint" class="hint-text hidden" style="margin-top:6px;"></div>
+        </div>
+
+        <!-- How to Read Card -->
+        <div class="card card-pad">
+          <span class="section-label">How to Read This Micrometer</span>
+          <div id="howToReadBody" class="how-to-text"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script src="micrometer-core.js"></script>
+  <script src="micrometer-renderer.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

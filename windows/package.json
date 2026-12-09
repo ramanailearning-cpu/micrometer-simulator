@@ -1,0 +1,43 @@
+{
+  "name": "micrometer-simulator-windows",
+  "version": "1.1.0",
+  "description": "Precision Outside & Inside Micrometer Simulator for Windows (Metric & Imperial, Standard & Vernier)",
+  "main": "main.js",
+  "author": "Ramanpreet Singh",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis portable --x64"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.ramanpreetsingh.micrometersimulator",
+    "productName": "Micrometer Simulator",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "icon.ico",
+      "app/**/*"
+    ],
+    "win": {
+      "icon": "icon.ico",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Micrometer-Simulator-Setup-${version}-win-x64.${ext}"
+    },
+    "portable": {
+      "artifactName": "Micrometer-Simulator-${version}-win-x64-portable.${ext}"
+    }
+  }
+}

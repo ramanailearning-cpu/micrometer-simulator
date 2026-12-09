@@ -1,6 +1,11 @@
-# Micrometer Simulator for macOS
+# Micrometer Simulator — macOS, Windows, iPhone & Android
 
-A native macOS SwiftUI precision metrology simulator supporting **Outside** and **Inside** micrometers in **Metric** and **Imperial**, with both **Standard** and **Vernier** scales.
+A precision metrology simulator supporting **Outside** and **Inside** micrometers in **Metric** and **Imperial**, with both **Standard** and **Vernier** scales — available as a **native macOS SwiftUI app**, **Windows `.exe` desktop app**, and **offline-installable iPhone / Android / Desktop PWA**.
+
+> **Use Immediately on iPhone, Android, Windows, or Mac:**  
+> 👉 **https://ramanailearning-cpu.github.io/micrometer-simulator/**
+
+---
 
 ## Supported Instruments (8 Configurations)
 
@@ -18,54 +23,63 @@ A native macOS SwiftUI precision metrology simulator supporting **Outside** and 
 ## Features
 
 - **Realistic Interactive Instruments**
-  - **Outside Micrometer:** Forged C-frame, carbide anvil & moving spindle in 1:1 mechanical lockstep with the thimble, rotating diamond-knurled grip, fluted ratchet stop, and clickable spindle lock nut.
+  - **Outside Micrometer:** Forged C-frame, carbide anvil & moving spindle in 1:1 lockstep with the thimble, rotating diamond-knurled grip, fluted ratchet stop, and clickable spindle lock nut.
   - **Tubular Inside Micrometer:** Dual spherical carbide measuring tips, interchangeable extension rod set (`Head Only` through `+100 mm` / `+4"`), and live tip-to-tip span guide.
-- **3.5× Optical Scale Loupe:** Flat-projected magnified view locked onto the sleeve–thimble bevel junction, making boundary readings (`4.99 mm` vs `5.00 mm`) and vernier line collinearity crystal clear, with toggleable color-coded alignment guides.
-- **Physical Workpieces & Internal Bores:**
-  - Insert gage blocks, steel pins, spacers, or cutaway internal bore / master ring gages.
-  - Outside parts stop the spindle on closing contact (`RATCHET CONTACT`); internal bores stop the inside micrometer on outward expansion (`BORE WALL CONTACT`).
-- **Step-by-Step Scale Breakdown & Live Unit Conversion:** Breaks down Base Head + Extension Rod, Sleeve Major, Sleeve Minor, Thimble, and Vernier lines using exact integer arithmetic, with real-time `mm ↔ in` conversion.
-- **Interactive Practice / Quiz Mode:** Practice **Read Scale** (mystery clamped parts & bores with digital readout hidden) or **Dial Target** with score and streak tracking.
-- **Direct Tactile Control:** Drag vertically or scroll with mouse wheel / two-finger trackpad scroll over the instrument or loupe; hold `Shift` for ultra-fine vernier micro-stepping.
+- **3.5× Optical Scale Loupe:** High-magnification flat view locked onto the sleeve–thimble bevel junction, with optional color-coded alignment guides (`Base + Rod`, `Sleeve Major`, `Sleeve Minor`, `Thimble`, and glowing amber `Vernier ↔ Thimble` bridge).
+- **Physical Workpieces & Internal Bores:** Clamp onto gage blocks, steel pins, and spacers, or expand inside cutaway master ring gages and cylinder bores until wall contact.
+- **Step-by-Step Breakdown & Live Unit Conversion:** Exact integer-arithmetic scale breakdown + real-time `mm ↔ in` conversion.
+- **Interactive Practice Mode:** Practice **Read Scale** (mystery clamped parts & bores with hidden readout) or **Dial Target** with score and streak tracking.
 
-## Installation
+---
 
-1. Download **`Micrometer-Simulator-1.0.0-arm64.dmg`** from the [Releases](../../releases) page.
-2. Open the `.dmg` and drag **Micrometer Simulator.app** into your **Applications** folder.
-3. Because this free open-source release is ad-hoc signed (not Apple-notarized), macOS may warn on first launch. To open it:
-   - **Option A:** Right-click (or Control-click) `Micrometer Simulator.app` in Applications → click **Open** → click **Open** again (or go to *System Settings → Privacy & Security → Open Anyway*).
-   - **Option B:** Run in Terminal:
-     ```bash
-     xattr -cr "/Applications/Micrometer Simulator.app"
-     ```
+## Install on Every Device
 
-**Requirements:** macOS 14.0 (Sonoma) or later.
+### macOS (Native SwiftUI App)
+1. Download **`Micrometer-Simulator-1.1.0-arm64.dmg`** from the [Releases](../../releases) page.
+2. Open the `.dmg` and drag **Micrometer Simulator.app** into **Applications**.
+3. On first launch (ad-hoc signed open-source build), right-click → **Open** (or run `xattr -cr "/Applications/Micrometer Simulator.app"`).
 
-## Keyboard Shortcuts
+### Windows (Standalone `.exe` Desktop App)
+1. Download **`Micrometer-Simulator-Setup-1.1.0-win-x64.exe`** (installer) or **`Micrometer-Simulator-1.1.0-win-x64-portable.exe`** (no-install portable) from the [Releases](../../releases) page.
+2. Run the `.exe` *(if Windows SmartScreen prompts for an unsigned open-source app, click **More info → Run anyway**)*.
+
+### iPhone & iPad (Offline Home-Screen App)
+1. Open **https://ramanailearning-cpu.github.io/micrometer-simulator/** in **Safari**.
+2. Tap the **Share** button (`⬆`) → **Add to Home Screen** → **Add**.
+3. Launch from your Home Screen — runs full-screen and **works 100% offline**!
+
+### Android (Offline Installable App)
+1. Open **https://ramanailearning-cpu.github.io/micrometer-simulator/** in **Chrome**.
+2. Tap **Install** in the top toolbar (or Chrome menu `⋮` → **Install app** / **Add to Home screen**).
+3. Runs full-screen like a native app and **works 100% offline**!
+
+---
+
+## Keyboard Shortcuts (macOS & Windows)
 
 | Shortcut | Action |
 | :--- | :--- |
-| `⌘O` / `⌘I` | Switch between Outside / Inside Micrometer |
-| `⌘1` / `⌘2` | Metric Standard / Metric Vernier |
-| `⌘3` / `⌘4` | Imperial Standard / Imperial Vernier |
-| `⌥↑` / `⌥↓` | Step ±1 thimble division (`0.01 mm` / `0.001"`) |
-| `⇧⌥↑` / `⇧⌥↓` | Step ±1 vernier unit (`0.001 mm` / `0.0001"`) |
-| `⌥←` / `⌥→` | Step ±1 full revolution (`0.50 mm` / `0.025"`) |
-| `⌘L` | Lock / Unlock spindle |
-| `⌘E` | Hide / Show digital readout (self-test mode) |
-| `⌘0` | Zero spindle (or retract inside head to minimum) |
+| `⌘O` / `Ctrl+O` &nbsp;|&nbsp; `⌘I` / `Ctrl+I` | Switch between Outside / Inside Micrometer |
+| `⌘1`–`⌘4` / `Ctrl+1`–`4` | Metric Std / Metric Vernier / Imperial Std / Imperial Vernier |
+| `⌥↑` / `⌥↓` (`Alt+↑/↓`) | Step ±1 thimble division (`0.01 mm` / `0.001"`) |
+| `⇧⌥↑` / `⇧⌥↓` (`Shift+Alt+↑/↓`) | Step ±1 vernier unit (`0.001 mm` / `0.0001"`) |
+| `⌥←` / `⌥→` (`Alt+←/→`) | Step ±1 full revolution (`0.50 mm` / `0.025"`) |
+| `⌘L` / `Ctrl+L` | Lock / Unlock spindle |
+| `⌘E` / `Ctrl+E` | Hide / Show digital readout |
+| `⌘0` / `Ctrl+0` | Zero spindle (or retract inside head to minimum) |
 
 ## Building from Source
 
 ```bash
-# Run metrology unit tests
+# Run native Swift metrology unit tests (macOS)
 ./scripts/test.sh
 
-# Build Micrometer Simulator.app
-./scripts/build_app.sh
+# Run JavaScript metrology unit tests (cross-platform)
+node tests-js/core.test.js
 
-# Build distributable .dmg installer + SHA256SUMS.txt
-./scripts/build_dmg.sh
+# Build macOS .app & .dmg installer
+./scripts/build_app.sh
+./scripts/build_dmg.sh 1.1.0
 ```
 
 ## License

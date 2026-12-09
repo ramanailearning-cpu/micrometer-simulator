@@ -1,0 +1,73 @@
+name: Build Windows Installer (.exe)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run JS metrology unit tests
+        run: node tests-js/core.test.js
+
+      - name: Stage web assets into Electron bundle
+        shell: pwsh
+        run: |
+          if (Test-Path windows/app) { Remove-Item -Recurse -Force windows/app }
+          Copy-Item -Recurse -Force docs windows/app
+
+      - name: Install Electron build dependencies
+        working-directory: windows
+        run: npm install
+
+      - name: Build Windows NSIS Setup & Portable .exe
+        working-directory: windows
+        run: npm run dist:win
+
+      - name: Compute SHA-256 checksums
+        shell: pwsh
+        working-directory: windows/dist
+        run: |
+          Get-ChildItem -Filter *.exe | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)"
+          } | Out-File -Encoding ascii SHA256SUMS-windows.txt
+          Get-Content SHA256SUMS-windows.txt
+
+      - name: Upload Windows build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: micrometer-simulator-windows
+          path: |
+            windows/dist/*.exe
+            windows/dist/SHA256SUMS-windows.txt
+
+      - name: Attach Windows installers to GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $files = @(Get-ChildItem windows/dist/*.exe | ForEach-Object { $_.FullName }) + @(Resolve-Path windows/dist/SHA256SUMS-windows.txt)
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag @files --title "Micrometer Simulator $tag" --generate-notes
+          } else {
+            gh release upload $tag @files --clobber
+          }

@@ -1,0 +1,881 @@
+// Micrometer Simulator PWA & Windows Desktop Controller
+(function () {
+  'use strict';
+
+  const Core = window.MicrometerCore;
+  const Renderer = window.MicrometerRenderer;
+
+  // Web Audio synthesized mechanical clicks (works on iPhone, Android, Windows, Mac)
+  const Sound = {
+    ctx: null,
+    lastTick: 0,
+    ensureContext() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) this.ctx = new AudioCtx();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+    },
+    playClick(freq, durationMs, gainPeak, minGapMs) {
+      if (!state.soundEnabled) return;
+      const nowMs = performance.now();
+      if (nowMs - this.lastTick < minGapMs) return;
+      this.lastTick = nowMs;
+      this.ensureContext();
+      if (!this.ctx) return;
+
+      const t0 = this.ctx.currentTime;
+      const dur = durationMs / 1000;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t0);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.45, t0 + dur);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(gainPeak, t0 + 0.0015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.005);
+    },
+    tick() { this.playClick(2400, 9, 0.08, 35); },
+    ratchet() { this.playClick(1450, 20, 0.18, 90); },
+    lock() { this.playClick(980, 24, 0.15, 30); },
+  };
+
+  const state = {
+    kind: 'outside',
+    system: 'metric',
+    scaleType: 'vernier',
+    rodIndex: 0,
+    rawUnits: 12347,
+    isLocked: false,
+    activeWorkpiece: null,
+    hideReadout: false,
+    showAlignmentGuides: true,
+    showLoupe: true,
+    soundEnabled: true,
+    microDragMode: false,
+    lockWarningPulse: false,
+    ratchetContactPulse: false,
+
+    // Practice Quiz
+    isPracticeActive: false,
+    practiceKind: 'readScale',
+    practiceTargetRawUnits: 0,
+    lastEvaluation: null,
+    quizCorrectCount: 0,
+    quizAttemptCount: 0,
+    quizStreak: 0,
+
+    // Runtime computed
+    spec: null,
+    breakdown: null,
+    effectiveReadoutHidden: false,
+    dragAccumulator: 0,
+  };
+
+  function recompute() {
+    state.spec = new Core.MicrometerSpec({
+      kind: state.kind,
+      system: state.system,
+      scaleType: state.scaleType,
+      rodIndex: state.rodIndex,
+    });
+    state.rawUnits = state.spec.clampAndSnap(state.rawUnits);
+    state.breakdown = Core.computeBreakdown(state.spec, state.rawUnits);
+    state.effectiveReadoutHidden =
+      state.hideReadout ||
+      (state.isPracticeActive && state.practiceKind === 'readScale' && state.lastEvaluation === null);
+  }
+
+  function getWorkpieceStop() {
+    if (!state.activeWorkpiece) return state.kind === 'outside' ? 0 : state.spec.maxRawUnits;
+    return state.spec.rawUnitsFromMillimeters(state.activeWorkpiece.thicknessMm);
+  }
+
+  function isClamped() {
+    if (!state.activeWorkpiece) return false;
+    const stop = getWorkpieceStop();
+    return state.kind === 'outside' ? state.rawUnits <= stop : state.rawUnits >= stop;
+  }
+
+  function pulseLockWarning() {
+    Sound.lock();
+    state.lockWarningPulse = true;
+    renderAll();
+    setTimeout(() => {
+      state.lockWarningPulse = false;
+      renderCanvases();
+    }, 420);
+  }
+
+  function pulseRatchetContact() {
+    Sound.ratchet();
+    state.ratchetContactPulse = true;
+    renderAll();
+    setTimeout(() => {
+      state.ratchetContactPulse = false;
+      renderCanvases();
+    }, 520);
+  }
+
+  function setRawUnits(newVal, respectLock = true, playSound = false) {
+    if (respectLock && state.isLocked) {
+      pulseLockWarning();
+      return;
+    }
+    const snapped = state.spec.clampAndSnap(newVal);
+    if (state.activeWorkpiece) {
+      const stop = getWorkpieceStop();
+      if (state.kind === 'outside' && snapped <= stop) {
+        const changed = state.rawUnits !== stop;
+        state.rawUnits = stop;
+        if (newVal < stop || changed) pulseRatchetContact();
+        else renderAll();
+        return;
+      }
+      if (state.kind === 'inside' && snapped >= stop) {
+        const changed = state.rawUnits !== stop;
+        state.rawUnits = stop;
+        if (newVal > stop || changed) pulseRatchetContact();
+        else renderAll();
+        return;
+      }
+    }
+    if (snapped !== state.rawUnits) {
+      state.rawUnits = snapped;
+      if (playSound) Sound.tick();
+      renderAll();
+    }
+  }
+
+  function applyContinuousDelta(rawDelta) {
+    if (state.isLocked) {
+      if (Math.abs(rawDelta) > 1.5) pulseLockWarning();
+      return;
+    }
+    state.dragAccumulator += rawDelta;
+    const step = state.spec.stepRawUnits;
+    const wholeSteps = Math.trunc(state.dragAccumulator / step);
+    if (wholeSteps === 0) return;
+    state.dragAccumulator -= wholeSteps * step;
+    setRawUnits(state.rawUnits + wholeSteps * step, true, true);
+  }
+
+  function setKind(newKind) {
+    if (state.kind === newKind) return;
+    state.kind = newKind;
+    if (state.activeWorkpiece && state.activeWorkpiece.kind !== newKind) {
+      state.activeWorkpiece = null;
+    }
+    recompute();
+    if (state.isPracticeActive) startNewPracticeQuestion();
+    else renderAll();
+  }
+
+  function setSystem(newSystem) {
+    if (state.system === newSystem) return;
+    const mm = state.spec.millimetersFromHead(state.rawUnits);
+    state.system = newSystem;
+    if (state.kind === 'inside') {
+      state.rodIndex = Core.MicrometerSpec.bestExtensionRodIndex(mm, newSystem);
+    }
+    recompute();
+    const converted = state.spec.rawUnitsFromMillimeters(mm);
+    if (state.activeWorkpiece) {
+      const stop = getWorkpieceStop();
+      state.rawUnits = state.kind === 'outside' ? Math.max(converted, stop) : Math.min(converted, stop);
+    } else {
+      state.rawUnits = converted;
+    }
+    if (state.isPracticeActive) startNewPracticeQuestion();
+    else renderAll();
+  }
+
+  function setScaleType(newScale) {
+    if (state.scaleType === newScale) return;
+    state.scaleType = newScale;
+    recompute();
+    if (state.isPracticeActive) startNewPracticeQuestion();
+    else renderAll();
+  }
+
+  function setRodIndex(newIndex) {
+    const idx = Math.max(0, Math.min(4, Number(newIndex) | 0));
+    if (state.rodIndex === idx) return;
+    state.rodIndex = idx;
+    recompute();
+    if (state.activeWorkpiece && state.kind === 'inside') {
+      const total = state.spec.totalRawUnitsFromMillimeters(state.activeWorkpiece.thicknessMm);
+      if (total < state.spec.minTotalRawUnits || total > state.spec.maxTotalRawUnits) {
+        state.activeWorkpiece = null;
+      } else {
+        state.rawUnits = Math.min(state.rawUnits, state.spec.headRawUnitsFromTotal(total));
+      }
+    }
+    if (state.isPracticeActive) startNewPracticeQuestion();
+    else renderAll();
+  }
+
+  function selectWorkpiece(wp) {
+    if (!wp) {
+      state.activeWorkpiece = null;
+      renderAll();
+      return;
+    }
+    if (state.kind === 'inside') {
+      state.rodIndex = Core.MicrometerSpec.bestExtensionRodIndex(wp.thicknessMm, state.system);
+      recompute();
+    }
+    state.activeWorkpiece = wp;
+    const stop = getWorkpieceStop();
+    if (state.kind === 'outside') {
+      const clearance = Math.min(state.spec.maxRawUnits, stop + state.spec.rawUnitsPerRevolution * 3);
+      if (state.rawUnits <= stop) state.rawUnits = clearance;
+    } else {
+      const clearance = Math.max(0, stop - state.spec.rawUnitsPerRevolution * 3);
+      if (state.rawUnits >= stop) state.rawUnits = clearance;
+    }
+    renderAll();
+  }
+
+  function clampToWorkpiece() {
+    if (!state.activeWorkpiece) return;
+    if (state.isLocked) {
+      pulseLockWarning();
+      return;
+    }
+    state.rawUnits = getWorkpieceStop();
+    pulseRatchetContact();
+  }
+
+  function zeroMicrometer() {
+    if (state.isLocked) {
+      pulseLockWarning();
+      return;
+    }
+    state.activeWorkpiece = null;
+    state.rawUnits = 0;
+    Sound.tick();
+    renderAll();
+  }
+
+  function toggleLock() {
+    state.isLocked = !state.isLocked;
+    Sound.lock();
+    renderAll();
+  }
+
+  function applyDirectJump() {
+    const inputEl = el('directInput');
+    const cleaned = inputEl.value
+      .trim()
+      .replace(/mm/gi, '')
+      .replace(/in/gi, '')
+      .replace(/"/g, '')
+      .replace(/,/g, '.')
+      .trim();
+    const val = Number(cleaned);
+    if (!cleaned || !Number.isFinite(val)) return;
+
+    if (state.kind === 'inside') {
+      const mm = state.system === 'metric' ? val : val * 25.4;
+      state.rodIndex = Core.MicrometerSpec.bestExtensionRodIndex(mm, state.system);
+      recompute();
+    }
+    const target = state.spec.rawUnitsFromSystemValue(val);
+    setRawUnits(target, true, true);
+    inputEl.value = '';
+  }
+
+  // ==================== PRACTICE MODE ====================
+
+  function startNewPracticeQuestion() {
+    state.isLocked = false;
+    state.lastEvaluation = null;
+    el('quizInput').value = '';
+    recompute();
+
+    const minRaw = Math.floor(state.spec.maxRawUnits * 0.08);
+    const maxRaw = Math.floor(state.spec.maxRawUnits * 0.92);
+    let candidate = state.spec.clampAndSnap(minRaw + Math.floor(Math.random() * (maxRaw - minRaw + 1)));
+    if (state.scaleType === 'vernier' && candidate % 10 === 0 && Math.random() < 0.85) {
+      candidate = state.spec.clampAndSnap(candidate + 1 + Math.floor(Math.random() * 9));
+    }
+    state.practiceTargetRawUnits = candidate;
+
+    if (state.practiceKind === 'readScale') {
+      const mats = ['steel', 'brass', 'copper', 'anodizedAluminum'];
+      state.activeWorkpiece = {
+        id: 'quiz-mystery',
+        name: state.kind === 'outside' ? 'Mystery Part' : 'Mystery Bore',
+        thicknessMm: state.spec.millimetersFromHead(candidate),
+        material: mats[Math.floor(Math.random() * mats.length)],
+        kind: state.kind,
+        isMystery: true,
+      };
+      state.rawUnits = candidate;
+    } else {
+      state.activeWorkpiece = null;
+      state.rawUnits = 0;
+    }
+    renderAll();
+  }
+
+  function submitPracticeAnswer() {
+    if (state.practiceKind === 'readScale') {
+      const ev = Core.evaluateQuiz(el('quizInput').value, state.practiceTargetRawUnits, state.spec);
+      state.lastEvaluation = ev;
+      state.quizAttemptCount += 1;
+      if (ev.isCorrect) {
+        state.quizCorrectCount += 1;
+        state.quizStreak += 1;
+      } else {
+        state.quizStreak = 0;
+      }
+    } else {
+      const diff = state.rawUnits - state.practiceTargetRawUnits;
+      const isCorrect = diff === 0;
+      const mult = state.system === 'metric' ? 1000 : 10000;
+      const unit = state.system === 'metric' ? 'mm' : '"';
+      let msg;
+      if (isCorrect) {
+        msg = `Exact! You dialed ${state.spec.formatHead(state.practiceTargetRawUnits)}.`;
+      } else {
+        const sign = diff > 0 ? '+' : '−';
+        const absStr = (Math.abs(diff) / mult).toFixed(state.spec.decimalPlaces);
+        msg = `Currently at ${state.spec.formatHead(state.rawUnits)} (off by ${sign}${absStr} ${unit}). Target: ${state.spec.formatHead(state.practiceTargetRawUnits)}.`;
+      }
+      state.lastEvaluation = { isCorrect, message: msg };
+      state.quizAttemptCount += 1;
+      if (isCorrect) {
+        state.quizCorrectCount += 1;
+        state.quizStreak += 1;
+      } else {
+        state.quizStreak = 0;
+      }
+    }
+    renderAll();
+  }
+
+  // ==================== DOM RENDERING ====================
+
+  function el(id) {
+    return document.getElementById(id);
+  }
+
+  function renderCanvases() {
+    recompute();
+    Renderer.drawMicrometer(el('micrometerCanvas'), state);
+    if (state.showLoupe) {
+      Renderer.drawOpticalLoupe(el('loupeCanvas'), state);
+    }
+  }
+
+  function populateSelects() {
+    const rodOpts = Core.EXTENSION_RODS.map(
+      (r) => `<option value="${r.index}" ${r.index === state.rodIndex ? 'selected' : ''}>${r.rodName(state.system)}</option>`
+    ).join('');
+    el('rodSelectHeader').innerHTML = rodOpts;
+    el('rodSelectSidebar').innerHTML = rodOpts;
+
+    const presets = state.kind === 'outside' ? Core.OUTSIDE_PRESETS : Core.INSIDE_PRESETS;
+    const noneLabel = state.kind === 'outside' ? 'None (Free Spindle)' : 'None (Free Head)';
+    const mysteryLabel = state.kind === 'outside' ? '🎲 Random Mystery Part' : '🎲 Random Mystery Bore';
+    const curId = state.activeWorkpiece ? (state.activeWorkpiece.isMystery ? '__mystery__' : state.activeWorkpiece.id) : '';
+    const partOpts = [
+      `<option value="" ${curId === '' ? 'selected' : ''}>${noneLabel}</option>`,
+      ...presets.map((p) => `<option value="${p.id}" ${curId === p.id ? 'selected' : ''}>${p.name}</option>`),
+      `<option value="__mystery__" ${curId === '__mystery__' ? 'selected' : ''}>${mysteryLabel}</option>`,
+    ].join('');
+    el('workpieceSelect').innerHTML = partOpts;
+  }
+
+  function renderAll() {
+    recompute();
+    const { spec, breakdown } = state;
+    const clamped = isClamped();
+
+    // Segmented button states
+    el('btnKindOutside').classList.toggle('active', state.kind === 'outside');
+    el('btnKindInside').classList.toggle('active', state.kind === 'inside');
+    el('btnSysMetric').classList.toggle('active', state.system === 'metric');
+    el('btnSysImperial').classList.toggle('active', state.system === 'imperial');
+    el('btnScaleStandard').classList.toggle('active', state.scaleType === 'standard');
+    el('btnScaleVernier').classList.toggle('active', state.scaleType === 'vernier');
+
+    el('btnMicroDrag').classList.toggle('active', state.microDragMode);
+    el('btnLock').classList.toggle('danger-active', state.isLocked);
+    el('btnLock').textContent = state.isLocked ? '🔒 Unlock' : '🔓 Lock';
+    el('btnLoupe').classList.toggle('active', state.showLoupe);
+    el('btnHide').classList.toggle('active', state.hideReadout);
+    el('btnHide').textContent = state.hideReadout ? '🙈 Show' : '👁 Hide';
+    el('btnPractice').classList.toggle('active', state.isPracticeActive);
+    el('btnSound').classList.toggle('active', state.soundEnabled);
+    el('btnSound').textContent = state.soundEnabled ? '🔊' : '🔇';
+
+    // Header title & badges
+    el('instrumentTitle').textContent = spec.instrumentTitle;
+    const badge = el('statusBadge');
+    if (state.isLocked) {
+      badge.textContent = 'LOCKED';
+      badge.className = 'pill pill-red';
+    } else if (clamped) {
+      badge.textContent = state.kind === 'outside' ? 'RATCHET CONTACT' : 'BORE WALL CONTACT';
+      badge.className = 'pill pill-orange';
+    } else {
+      badge.className = 'pill hidden';
+    }
+
+    el('dragHint').classList.toggle('hidden', state.kind === 'inside');
+    el('rodSelectHeader').classList.toggle('hidden', state.kind !== 'inside');
+
+    // Loupe visibility & HUD badges
+    el('loupeContainer').classList.toggle('hidden', !state.showLoupe);
+    const baseBadge = el('loupeBaseBadge');
+    if (spec.kind === 'inside') {
+      baseBadge.textContent = `Base + Rod: ${spec.formatTotal(spec.baseOffsetRawUnits)}`;
+      baseBadge.classList.remove('hidden');
+    } else {
+      baseBadge.classList.add('hidden');
+    }
+
+    const vernierBadge = el('loupeVernierBadge');
+    if (state.showAlignmentGuides && !state.effectiveReadoutHidden && spec.scaleType === 'vernier') {
+      const addStr =
+        spec.system === 'metric'
+          ? `+0.00${breakdown.vernierDivision} mm`
+          : `+0.000${breakdown.vernierDivision}"`;
+      vernierBadge.textContent = `Vernier ${breakdown.vernierDivision} ↔ Thimble ${breakdown.coincidingThimbleMark} (${addStr})`;
+      vernierBadge.classList.remove('hidden');
+    } else {
+      vernierBadge.classList.add('hidden');
+    }
+
+    // Slider & Steppers
+    const slider = el('rangeSlider');
+    slider.max = String(spec.maxRawUnits);
+    slider.step = String(spec.stepRawUnits);
+    slider.value = String(state.rawUnits);
+    slider.disabled = state.isLocked;
+
+    el('sliderMinLabel').textContent = spec.formatTotal(spec.minTotalRawUnits);
+    el('sliderMaxLabel').textContent = spec.formatTotal(spec.maxTotalRawUnits);
+    el('revStepLabel').textContent = `1 Rev (${spec.system === 'metric' ? '0.5 mm' : '0.025"'})`;
+    el('divStepLabel').textContent = `Thimble (${spec.system === 'metric' ? '0.01 mm' : '0.001"'})`;
+    el('vernierStepLabel').textContent = `Vernier (${spec.system === 'metric' ? '0.001 mm' : '0.0001"'})`;
+    el('vernierStepGroup').classList.toggle('hidden', spec.scaleType !== 'vernier');
+
+    ['btnRevMinus', 'btnRevPlus', 'btnDivMinus', 'btnDivPlus', 'btnVernierMinus', 'btnVernierPlus', 'btnDirectSet', 'btnZero'].forEach(
+      (id) => { el(id).disabled = state.isLocked; }
+    );
+    el('btnZero').textContent = state.kind === 'outside' ? 'Zero' : 'Min';
+    el('jumpGroup').classList.toggle('hidden', state.isPracticeActive && state.practiceKind === 'readScale');
+
+    // Readout Card
+    el('readoutHeading').textContent = state.kind === 'outside' ? 'Outside Measurement' : 'Inside Bore Diameter';
+    el('resPill').textContent = spec.resolutionBadge;
+    if (state.effectiveReadoutHidden) {
+      el('readoutValue').textContent = state.system === 'metric' ? '•••.••• mm' : '•.••••"';
+      el('secondaryValue').textContent = state.isPracticeActive ? 'Submit reading above' : 'Hidden for self-testing';
+      el('contactLabel').textContent = '';
+    } else {
+      el('readoutValue').textContent = breakdown.formattedTotal;
+      el('secondaryValue').textContent = `⇄ ${breakdown.formattedSecondary}`;
+      el('contactLabel').textContent = clamped ? (state.kind === 'outside' ? '✓ Contact' : '✓ Bore Contact') : '';
+    }
+
+    // Breakdown Card
+    el('chkGuides').checked = state.showAlignmentGuides;
+    const bBody = el('breakdownBody');
+    if (state.effectiveReadoutHidden) {
+      bBody.innerHTML = `<div class="hint-text">Reading breakdown is hidden while testing.</div>`;
+    } else {
+      bBody.innerHTML =
+        breakdown.components
+          .map(
+            (c) => `
+        <div class="breakdown-row">
+          <span class="dot dot-${c.accent}"></span>
+          <div class="breakdown-meta">
+            <div class="breakdown-title">${c.title}</div>
+            <div class="breakdown-detail">${c.detail}</div>
+          </div>
+          <span class="breakdown-val val-${c.accent}">${c.formattedValue}</span>
+        </div>`
+          )
+          .join('') +
+        `<div class="divider"></div>
+         <div class="row-between">
+           <strong style="font-size:12px;">Total</strong>
+           <strong style="font-family:var(--mono);font-size:13.5px;">${breakdown.formattedTotal}</strong>
+         </div>`;
+    }
+
+    // Extension Rod & Workpiece Cards
+    populateSelects();
+    el('rodCard').classList.toggle('hidden', state.kind !== 'inside');
+    el('rodRangeLabel').textContent = spec.rangeBadge;
+
+    el('workpieceCard').classList.toggle('hidden', state.isPracticeActive);
+    el('workpieceHeading').textContent = state.kind === 'inside' ? 'Internal Bore / Ring Gage' : 'Workpiece / Gage Part';
+    el('btnRemovePart').classList.toggle('hidden', !state.activeWorkpiece);
+    const clampBtn = el('btnClampPart');
+    clampBtn.classList.toggle('hidden', !state.activeWorkpiece);
+    clampBtn.textContent = state.kind === 'inside' ? 'Expand to Bore Wall' : 'Clamp Ratchet to Part';
+    clampBtn.disabled = clamped || state.isLocked;
+
+    const mHint = el('mysteryHint');
+    if (state.activeWorkpiece && state.activeWorkpiece.isMystery) {
+      mHint.textContent =
+        state.kind === 'inside'
+          ? 'Expand outward until both tips touch the bore walls, then read Base + Rod + Scale!'
+          : 'Close the spindle until the ratchet stops, then read the micrometer scale!';
+      mHint.classList.remove('hidden');
+    } else {
+      mHint.classList.add('hidden');
+    }
+
+    // Practice Card
+    el('practiceCard').classList.toggle('hidden', !state.isPracticeActive);
+    if (state.isPracticeActive) {
+      el('quizScore').textContent = `${state.quizCorrectCount}/${state.quizAttemptCount} • 🔥 ${state.quizStreak}`;
+      el('btnQuizRead').classList.toggle('active', state.practiceKind === 'readScale');
+      el('btnQuizDial').classList.toggle('active', state.practiceKind === 'dialTarget');
+      el('quizReadSection').classList.toggle('hidden', state.practiceKind !== 'readScale');
+      el('quizDialSection').classList.toggle('hidden', state.practiceKind !== 'dialTarget');
+      el('quizUnitLabel').textContent = state.system === 'metric' ? 'mm' : 'in';
+
+      const exHead = state.system === 'metric' ? 12345 : 3748;
+      el('quizInput').placeholder = spec.formatHead(exHead, false);
+      el('quizPromptText').textContent =
+        state.kind === 'inside'
+          ? `Remember to add Base + Rod (${spec.formatTotal(spec.baseOffsetRawUnits)})!`
+          : `Inspect the sleeve, thimble${state.scaleType === 'vernier' ? ', and vernier lines' : ''} and enter the exact reading:`;
+      el('quizTargetDisplay').textContent = spec.formatHead(state.practiceTargetRawUnits);
+
+      const banner = el('quizEvalBanner');
+      if (state.lastEvaluation) {
+        banner.textContent = state.lastEvaluation.message;
+        banner.className = `eval-banner ${state.lastEvaluation.isCorrect ? 'eval-pass' : 'eval-fail'}`;
+      } else {
+        banner.className = 'eval-banner hidden';
+      }
+    }
+
+    // How to Read Card
+    const basePrefix =
+      state.kind === 'inside'
+        ? `0. Start with Base Head + Extension Rod (${spec.formatTotal(spec.baseOffsetRawUnits)}).\n`
+        : '';
+    let steps;
+    if (state.system === 'metric' && state.scaleType === 'standard') {
+      steps =
+        '1. Read whole millimeters (1 mm) visible on the upper sleeve.\n2. Check if a 0.5 mm mark is visible below the datum line.\n3. Add the thimble mark aligned with the datum (× 0.01 mm).';
+    } else if (state.system === 'metric') {
+      steps =
+        '1. Read whole mm and 0.5 mm marks visible below the datum line.\n2. Read the thimble mark at or just below the datum (× 0.01 mm).\n3. Find which upper Vernier line (0–9) aligns collinearly with ANY thimble line (× 0.001 mm).';
+    } else if (state.scaleType === 'standard') {
+      steps =
+        '1. Read numbered major divisions on the sleeve (each = 0.100").\n2. Count uncovered minor subdivisions past it (each = 0.025").\n3. Add the thimble graduation aligned with the datum (× 0.001").';
+    } else {
+      steps =
+        '1. Read major (0.100") and minor (0.025") marks visible below the datum.\n2. Read the thimble mark at or just below the datum (× 0.001").\n3. Find which upper Vernier line (0–9) aligns collinearly with ANY thimble line (× 0.0001").';
+    }
+    el('howToReadBody').textContent = basePrefix + steps;
+
+    renderCanvases();
+  }
+
+  // ==================== POINTER / TOUCH / WHEEL INTERACTION ====================
+
+  function bindCanvasGestures() {
+    const mainCanvas = el('micrometerCanvas');
+    let dragInfo = null;
+
+    mainCanvas.addEventListener('pointerdown', (e) => {
+      Sound.ensureContext();
+      mainCanvas.setPointerCapture(e.pointerId);
+      const rect = mainCanvas.getBoundingClientRect();
+      const onLock = Renderer.isPointOnLockNut(e.clientX, e.clientY, rect, state.kind);
+      dragInfo = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        onLock,
+        moved: 0,
+      };
+      state.dragAccumulator = 0;
+    });
+
+    mainCanvas.addEventListener('pointermove', (e) => {
+      if (!dragInfo || dragInfo.pointerId !== e.pointerId) return;
+      const dx = e.clientX - dragInfo.lastX;
+      const dy = e.clientY - dragInfo.lastY;
+      dragInfo.lastX = e.clientX;
+      dragInfo.lastY = e.clientY;
+      dragInfo.moved += Math.hypot(dx, dy);
+
+      if (dragInfo.onLock && dragInfo.moved < 8) return;
+
+      const rect = mainCanvas.getBoundingClientRect();
+      const layout = Renderer.computeLayout(rect.width, rect.height);
+      const scale = Math.max(layout.scale, 0.25);
+      const micro = e.shiftKey || state.microDragMode;
+
+      const vSens = micro
+        ? state.scaleType === 'vernier' ? 0.22 : 1.0
+        : state.system === 'metric' ? 3.8 : 2.2;
+      const hSens = micro
+        ? state.scaleType === 'vernier' ? 0.5 : 2.0
+        : state.system === 'metric' ? 42.0 : 19.0;
+
+      const delta = Math.abs(dx) > Math.abs(dy) * 1.4 ? (dx * hSens) / scale : (dy * vSens) / scale;
+      applyContinuousDelta(delta);
+    });
+
+    function endMainDrag(e) {
+      if (!dragInfo || dragInfo.pointerId !== e.pointerId) return;
+      if (dragInfo.onLock && dragInfo.moved < 8) {
+        toggleLock();
+      }
+      dragInfo = null;
+      state.dragAccumulator = 0;
+    }
+
+    mainCanvas.addEventListener('pointerup', endMainDrag);
+    mainCanvas.addEventListener('pointercancel', endMainDrag);
+
+    mainCanvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const dom = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        const micro = e.shiftKey || e.altKey || state.microDragMode;
+        const mult = micro
+          ? state.scaleType === 'vernier' ? 0.08 : 0.35
+          : state.system === 'metric' ? 1.1 : 0.65;
+        applyContinuousDelta(dom * mult);
+      },
+      { passive: false }
+    );
+
+    // Loupe ultra-fine drag & wheel
+    const loupeCanvas = el('loupeCanvas');
+    let loupeDragY = null;
+    let loupePid = null;
+
+    loupeCanvas.addEventListener('pointerdown', (e) => {
+      Sound.ensureContext();
+      loupeCanvas.setPointerCapture(e.pointerId);
+      loupePid = e.pointerId;
+      loupeDragY = e.clientY;
+      state.dragAccumulator = 0;
+    });
+
+    loupeCanvas.addEventListener('pointermove', (e) => {
+      if (loupePid !== e.pointerId || loupeDragY === null) return;
+      const dy = e.clientY - loupeDragY;
+      loupeDragY = e.clientY;
+      const micro = e.shiftKey || state.microDragMode;
+      const factor = micro
+        ? state.scaleType === 'vernier' ? 0.14 : 0.6
+        : state.scaleType === 'vernier' ? 0.48 : 1.5;
+      applyContinuousDelta(dy * factor);
+    });
+
+    function endLoupeDrag(e) {
+      if (loupePid !== e.pointerId) return;
+      loupePid = null;
+      loupeDragY = null;
+      state.dragAccumulator = 0;
+    }
+
+    loupeCanvas.addEventListener('pointerup', endLoupeDrag);
+    loupeCanvas.addEventListener('pointercancel', endLoupeDrag);
+
+    loupeCanvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const micro = e.shiftKey || e.altKey || state.microDragMode;
+        const factor = micro
+          ? state.scaleType === 'vernier' ? 0.06 : 0.25
+          : state.scaleType === 'vernier' ? 0.25 : 0.8;
+        applyContinuousDelta(e.deltaY * factor);
+      },
+      { passive: false }
+    );
+  }
+
+  function bindUI() {
+    el('btnKindOutside').addEventListener('click', () => setKind('outside'));
+    el('btnKindInside').addEventListener('click', () => setKind('inside'));
+    el('btnSysMetric').addEventListener('click', () => setSystem('metric'));
+    el('btnSysImperial').addEventListener('click', () => setSystem('imperial'));
+    el('btnScaleStandard').addEventListener('click', () => setScaleType('standard'));
+    el('btnScaleVernier').addEventListener('click', () => setScaleType('vernier'));
+
+    el('btnMicroDrag').addEventListener('click', () => {
+      state.microDragMode = !state.microDragMode;
+      renderAll();
+    });
+    el('btnLock').addEventListener('click', toggleLock);
+    el('btnLoupe').addEventListener('click', () => {
+      state.showLoupe = !state.showLoupe;
+      renderAll();
+    });
+    el('btnHide').addEventListener('click', () => {
+      state.hideReadout = !state.hideReadout;
+      renderAll();
+    });
+    el('btnPractice').addEventListener('click', () => {
+      state.isPracticeActive = !state.isPracticeActive;
+      if (state.isPracticeActive) {
+        startNewPracticeQuestion();
+      } else {
+        state.lastEvaluation = null;
+        if (state.activeWorkpiece && state.activeWorkpiece.isMystery) state.activeWorkpiece = null;
+        renderAll();
+      }
+    });
+    el('btnSound').addEventListener('click', () => {
+      state.soundEnabled = !state.soundEnabled;
+      renderAll();
+    });
+
+    el('rangeSlider').addEventListener('input', (e) => {
+      setRawUnits(Number(e.target.value), true, false);
+    });
+
+    el('btnRevMinus').addEventListener('click', () => setRawUnits(state.rawUnits - state.spec.rawUnitsPerRevolution, true, true));
+    el('btnRevPlus').addEventListener('click', () => setRawUnits(state.rawUnits + state.spec.rawUnitsPerRevolution, true, true));
+    el('btnDivMinus').addEventListener('click', () => setRawUnits(state.rawUnits - 10, true, true));
+    el('btnDivPlus').addEventListener('click', () => setRawUnits(state.rawUnits + 10, true, true));
+    el('btnVernierMinus').addEventListener('click', () => setRawUnits(state.rawUnits - state.spec.stepRawUnits, true, true));
+    el('btnVernierPlus').addEventListener('click', () => setRawUnits(state.rawUnits + state.spec.stepRawUnits, true, true));
+
+    el('btnDirectSet').addEventListener('click', applyDirectJump);
+    el('directInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') applyDirectJump();
+    });
+    el('btnZero').addEventListener('click', zeroMicrometer);
+
+    el('chkGuides').addEventListener('change', (e) => {
+      state.showAlignmentGuides = e.target.checked;
+      renderAll();
+    });
+
+    el('rodSelectHeader').addEventListener('change', (e) => setRodIndex(e.target.value));
+    el('rodSelectSidebar').addEventListener('change', (e) => setRodIndex(e.target.value));
+
+    el('workpieceSelect').addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (!val) {
+        selectWorkpiece(null);
+      } else if (val === '__mystery__') {
+        selectWorkpiece(Core.randomMysteryWorkpiece(state.spec));
+      } else {
+        const list = state.kind === 'outside' ? Core.OUTSIDE_PRESETS : Core.INSIDE_PRESETS;
+        const found = list.find((p) => p.id === val);
+        selectWorkpiece(found || null);
+      }
+    });
+
+    el('btnRemovePart').addEventListener('click', () => selectWorkpiece(null));
+    el('btnClampPart').addEventListener('click', clampToWorkpiece);
+
+    // Practice controls
+    el('btnQuizRead').addEventListener('click', () => {
+      state.practiceKind = 'readScale';
+      startNewPracticeQuestion();
+    });
+    el('btnQuizDial').addEventListener('click', () => {
+      state.practiceKind = 'dialTarget';
+      startNewPracticeQuestion();
+    });
+    el('btnQuizCheck').addEventListener('click', submitPracticeAnswer);
+    el('btnQuizNext').addEventListener('click', startNewPracticeQuestion);
+    el('quizInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitPracticeAnswer();
+    });
+
+    // Keyboard shortcuts (Windows Ctrl / macOS Cmd)
+    window.addEventListener('keydown', (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      const inInput = document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
+
+      if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); setKind('outside'); return; }
+      if (mod && e.key.toLowerCase() === 'i') { e.preventDefault(); setKind('inside'); return; }
+      if (mod && e.key === '1') { e.preventDefault(); setSystem('metric'); setScaleType('standard'); return; }
+      if (mod && e.key === '2') { e.preventDefault(); setSystem('metric'); setScaleType('vernier'); return; }
+      if (mod && e.key === '3') { e.preventDefault(); setSystem('imperial'); setScaleType('standard'); return; }
+      if (mod && e.key === '4') { e.preventDefault(); setSystem('imperial'); setScaleType('vernier'); return; }
+      if (mod && e.key.toLowerCase() === 'l') { e.preventDefault(); toggleLock(); return; }
+      if (mod && e.key.toLowerCase() === 'e') { e.preventDefault(); state.hideReadout = !state.hideReadout; renderAll(); return; }
+      if (mod && e.key === '0') { e.preventDefault(); zeroMicrometer(); return; }
+
+      if (!inInput && e.altKey) {
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setRawUnits(state.rawUnits + (e.shiftKey ? state.spec.stepRawUnits : 10), true, true);
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setRawUnits(state.rawUnits - (e.shiftKey ? state.spec.stepRawUnits : 10), true, true);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          setRawUnits(state.rawUnits + state.spec.rawUnitsPerRevolution, true, true);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          setRawUnits(state.rawUnits - state.spec.rawUnitsPerRevolution, true, true);
+        }
+      }
+    });
+
+    // Resize & theme repaint
+    window.addEventListener('resize', () => renderCanvases());
+
+    // PWA Install Prompt (Android Chrome / Windows Edge & Chrome)
+    let deferredInstallPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      el('btnInstall').classList.remove('hidden');
+    });
+    el('btnInstall').addEventListener('click', async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      el('btnInstall').classList.add('hidden');
+    });
+
+    // Register offline Service Worker (when served over http/https)
+    if ('serviceWorker' in navigator && /^https?:/.test(window.location.protocol)) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  }
+
+  // Expose API for Electron menu IPC bridge if running in Windows desktop wrapper
+  window.MicrometerAppAPI = {
+    setKind,
+    setSystem,
+    setScaleType,
+    toggleLock,
+    zeroMicrometer,
+    toggleHideReadout() { state.hideReadout = !state.hideReadout; renderAll(); },
+    stepDiv(n) { setRawUnits(state.rawUnits + n * 10, true, true); },
+    stepFinest(n) { setRawUnits(state.rawUnits + n * state.spec.stepRawUnits, true, true); },
+    stepRev(n) { setRawUnits(state.rawUnits + n * state.spec.rawUnitsPerRevolution, true, true); },
+  };
+
+  bindUI();
+  bindCanvasGestures();
+  renderAll();
+})();
